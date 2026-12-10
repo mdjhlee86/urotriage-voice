@@ -71,13 +71,18 @@ CATEGORY_KEY_BY_KO_NAME = {
     "요로감염 의심": "infection",
     "발기 문제": "erectile",
     "기타": "other",
+    "혈뇨 (정밀검사 필요)": "hematuria",
+    "고환 통증": "scrotal",
 }
 CATEGORY_NAMES = {
     "en": {"voiding": "Voiding dysfunction", "stone": "Suspected urinary stone",
            "infection": "Suspected urinary infection",
-           "erectile": "Erectile problem", "other": "Other"},
+           "erectile": "Erectile problem", "other": "Other",
+           "hematuria": "Blood in urine (needs work-up)",
+           "scrotal": "Testicular pain"},
     "ko": {"voiding": "배뇨장애", "stone": "요로결석 의심",
-           "infection": "요로감염 의심", "erectile": "발기 문제", "other": "기타"},
+           "infection": "요로감염 의심", "erectile": "발기 문제", "other": "기타",
+           "hematuria": "혈뇨 (정밀검사 필요)", "scrotal": "고환 통증"},
 }
 RECOMMENDATIONS = {
     "en": {
@@ -86,12 +91,16 @@ RECOMMENDATIONS = {
         "stone": "Urology clinic promptly; stone size and location need imaging; options were explained during the call.",
         "infection": "Clinic visit promptly; do not delay if fever or severe pain develops.",
         "erectile": "Urology / men's health clinic.",
+        "hematuria": "Urology visit soon; blood in urine needs work-up even if painless.",
+        "scrotal": "Examination today; emergency room if sudden or severe.",
         "other": "Clinic visit for guidance.",
     },
     "ko": {
         "emergency": "즉시 119에 전화하거나 응급실로 가세요.",
         "voiding": "이 요약지를 가지고 비뇨의학과에 방문하세요.",
         "stone": "비뇨의학과 빠른 내원; 결석 크기/위치 영상 확인 필요; 통화 중 옵션 설명됨.",
+        "hematuria": "빠른 비뇨의학과 방문; 통증이 없어도 혈뇨 원인 검사 필요.",
+        "scrotal": "오늘 안에 진찰; 갑작스럽거나 심하면 응급실.",
         "infection": "빠른 시일 내에 병원 방문; 발열이나 심한 통증 시 지체하지 마세요.",
         "erectile": "비뇨의학과 / 남성의원 방문.",
         "other": "안내를 위해 병원 방문.",
