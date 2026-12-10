@@ -233,7 +233,7 @@ STRINGS = {
             "When you attempted intercourse, how often was it satisfactory for you? 1 almost never to 5 almost always.",
         ],
         "iief5_gate": "Have you been sexually active in the last 6 months? Please answer yes or no.",
-        "emergency_prefix": "Please call 119 right away or go to the emergency room. ",
+        "emergency_prefix": "Please call 911 right away or go to the emergency room. ",
         "emergency_suffix": " If you need help, please let me know.",
         "deterioration_reentry": "Your symptoms seem to have suddenly worsened. I will check again whether this is an emergency. ",
         "summary_intro": "Let me summarize. Your category is {category}. ",
