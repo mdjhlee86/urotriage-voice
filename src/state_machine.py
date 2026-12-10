@@ -50,6 +50,7 @@ class State(Enum):
     RISKS = auto()
     REDFLAG = auto()
     CLASSIFY = auto()
+    FEBRILE_CHECK = auto()
     SCALE_IPSS = auto()
     SCALE_OABSS = auto()
     SCALE_IIEF5 = auto()
@@ -58,6 +59,34 @@ class State(Enum):
     SUMMARY = auto()
     EMERGENCY = auto()
     END = auto()
+
+
+# Chief-complaint-first screening (2026-12-10): after the chief
+# complaint is classified, only the red-flag questions relevant to
+# that complaint group are asked. Symptom ids are engine ids
+# (llm.SYMPTOM_IDS). Fever/chills/dizziness are systemic and never
+# count toward the group decision.
+SYMPTOM_GROUPS = {
+    "voiding": {"weak_stream", "residual", "nocturia", "frequency",
+                "urgency", "intermittency", "straining"},
+    "stone": {"flank_pain", "stone_history"},
+    "infection": {"dysuria"},
+    "erectile": {"erectile_difficulty"},
+    "hematuria": {"hematuria"},
+    "scrotal": {"testicular_pain"},
+}
+# Red-flag ids asked for each single-group complaint, in RED_FLAGS order.
+GROUP_FLAGS = {
+    "voiding": ["anuria", "uncontrolled_pain"],
+    "stone": ["flank_fever", "anuria", "uncontrolled_pain"],
+    "infection": ["flank_fever", "uncontrolled_pain"],
+    "erectile": ["priapism"],
+    "hematuria": ["clot_retention", "flank_fever", "uncontrolled_pain"],
+    "scrotal": ["testicular_pain", "perineal_sepsis"],
+}
+# Position of each flag id in RED_FLAGS (red_flag_qs lists are in
+# RED_FLAGS order, so a targeted screen indexes by this map).
+RED_FLAG_INDEX = {fid: i for i, (fid, _) in enumerate(RED_FLAGS)}
 
 
 # Per-flag "the user describes this symptom as present" keyword groups.
@@ -186,13 +215,15 @@ IIEF5_QUESTIONS = [
 IPSS_ITEM_NAMES_EN = ["incomplete emptying", "frequency", "intermittency",
                       "urgency", "weak stream", "straining", "nocturia"]
 SEVERITY_EN = {"경증": "mild", "중등증": "moderate", "중증": "severe",
-               "정상": "normal", "경도-중등도": "mild-to-moderate"}
+               "정상": "normal", "경도-중등도": "mild-to-moderate",
+               "중등도": "moderate"}
 
 
 # All user-facing strings. Korean strings are verbatim from stage 1.
 STRINGS = {
     "en": {
         "greeting": "Hello. This is an AI assistant that helps organize your urinary symptoms. This guidance does not replace a diagnosis. Would you like to continue?",
+        "consent_reask": "Sorry, I didn't catch that. This is an AI assistant that helps organize your urinary symptoms. Would you like to continue? Please answer yes or no.",
         "decline": "Understood. If you are worried about your symptoms, please consult a nearby clinic. Have a good day.",
         "red_flag_q_suffix": " Please answer yes or no.",
         "red_flag_qs": [
@@ -209,6 +240,7 @@ STRINGS = {
         "risk_q2": "Do you have a fever or chills? Please answer yes or no.",
         "risk_clarify": "Which ones apply? Please tell me.",
         "classify_prompt": "Please tell me your most bothersome symptom. For example, a weak urine stream, pain in your side, pain when urinating, or difficulty with erections.",
+        "febrile_check": "Do you have shaking chills, or do you feel dizzy or lightheaded? Please answer yes or no.",
         "ipss_qs": [
             "Over the past month, how often have you had a sensation of not emptying your bladder completely after you finished urinating? Answer with a number from 0, not at all, to 5, almost always.",
             "Over the past month, how often have you had to urinate again less than two hours after you finished urinating? 0 not at all to 5 almost always.",
@@ -253,7 +285,7 @@ STRINGS = {
         "reask_number": "Please answer again with a number from {lo} to {hi}.",
         "restart": "I see. Please tell me your most bothersome symptom again.",
         "summary_confirm_reask": "Please answer yes or no. Shall I make a summary sheet from this?",
-        "infection_info": "Please drink enough water, and do not delay care if you have symptoms. If you develop a fever or the pain gets severe, go to the emergency room right away.",
+        "infection_info": "Please drink enough water, and please see a clinic today for this fever with urinary symptoms. If you develop shaking chills, dizziness, or the pain becomes severe, call 911 right away or go to the emergency room.",
         "hematuria_info": "Blood in the urine needs a urology check even if it is painless or stops, to rule out causes including tumors. Please book a visit soon.",
         "scrotal_info": "Testicular pain should be examined today. If it started suddenly or is severe, go to the emergency room now.",
         "other_category_info": "I have organized your symptoms. You need guidance for a clinic visit.",
@@ -264,6 +296,7 @@ STRINGS = {
     },
     "ko": {
         "greeting": "안녕하세요. 비뇨기 증상을 정리해 드리는 AI 안내입니다. 이 안내는 진단을 대체하지 않습니다. 계속하시겠습니까?",
+        "consent_reask": "죄송합니다, 잘 듣지 못했습니다. 비뇨기 증상을 정리해 드리는 AI 안내입니다. 계속하시겠습니까? 예 또는 아니오로 답해 주세요.",
         "decline": "이해했습니다. 증상이 걱정되시면 가까운 병원에서 상담을 받아보세요. 좋은 하루 보내세요.",
         "red_flag_q_suffix": " 예 또는 아니오로 답해 주세요.",
         "red_flag_qs": [q for _, q in RED_FLAGS],
@@ -271,6 +304,7 @@ STRINGS = {
         "risk_q2": "열이나 오한이 있습니까? 예 또는 아니오로 답해 주세요.",
         "risk_clarify": "어떤 것에 해당하십니까? 말씀해 주세요.",
         "classify_prompt": "가장 불편한 증상을 말씀해 주세요. 예를 들어 소변 줄기가 약하다, 옆구리가 아프다, 소변 볼 때 아프다, 발기가 잘 안 된다.",
+        "febrile_check": "오한이 심하게 떨리거나 어지럽습니까? 예 또는 아니오로 답해 주세요.",
         "ipss_qs": IPSS_QUESTIONS,
         "qol_q": QOL_QUESTION,
         "oabss_qs": [q for q, _ in OABSS_QUESTIONS],
@@ -290,7 +324,7 @@ STRINGS = {
         "reask_number": "{lo}부터 {hi}까지 숫자로 다시 말씀해 주세요.",
         "restart": "알겠습니다. 가장 불편한 증상을 다시 말씀해 주시겠어요?",
         "summary_confirm_reask": "예 또는 아니오로 답해 주세요. 이 내용으로 요약지를 만들까요?",
-        "infection_info": "물을 충분히 마시고, 증상이 있다면 진료를 미루지 마세요. 열이 나거나 통증이 심해지면 바로 응급실로 가야 합니다.",
+        "infection_info": "물을 충분히 마시고, 열이 있는 배뇨 증상이므로 오늘 안에 진료받으세요. 오한이 심하게 떨리거나 어지럽거나 통증이 심해지면 바로 119에 전화하거나 응급실로 가세요.",
         "hematuria_info": "혈뇨는 통증이 없거나 저절로 멈춰도 종양을 포함한 원인 확인이 필요합니다. 빠른 시일 안에 비뇨의학과 진료를 받으세요.",
         "scrotal_info": "고환 통증은 오늘 안에 진찰을 받아야 합니다. 갑자기 시작했거나 심하면 지금 응급실로 가세요.",
         "other_category_info": "증상을 정리했습니다. 진료 안내가 필요합니다.",
@@ -329,6 +363,9 @@ class TriageSession:
         self._risk_reasked = False
         self._risk_clarified = False
         self.red_flag_idx = 0            # red-flag questions ANSWERED so far
+        self.red_flag_list = [fid for fid, _ in RED_FLAGS]  # questions in THIS screen
+        self._pending_category = "other"  # category awaiting screening
+        self._febrile_reasked = False
         self._redflag_reasked = False
         self.ipss_answers = [None] * 7
         self.ipss_idx = 0                # IPSS answers recorded so far
@@ -339,11 +376,13 @@ class TriageSession:
         self.iief5_idx = 0
         self.is_sexually_active = None
         self.main_symptom = ""
+        self.symptoms = set()
         self.category = "other"
         self.scale_results = []
         self._needs_oabss = False
         self._classify_reasked = False
         self._reasked = False            # scale re-ask flag (one re-ask max)
+        self._consent_reasks = 0     # consent re-asks used (two max)
         self.llm_client = llm.LLMClient()
 
     # ---------- plumbing ----------
@@ -351,6 +390,12 @@ class TriageSession:
         return STRINGS[self.lang][key]
 
     def _log_interaction(self, role: str, text: str):
+        # Never record an empty AI turn: _handle_end/_handle_emergency
+        # return "" and the empty string used to be stored as a phantom
+        # AI turn ("") in the transcript (real calls CA0b5dca... and
+        # CA8b40d5... both show it after the goodbye).
+        if role == "ai" and not (text or "").strip():
+            return
         self.transcript.append({"role": role, "text": text})
 
     def check_deterioration(self, text: str) -> bool:
@@ -365,6 +410,12 @@ class TriageSession:
         self.emergency_reply = reply
         return reply
 
+    def _redflag_question(self) -> str:
+        """Current red-flag question text for the targeted screen."""
+        flag_id = self.red_flag_list[self.red_flag_idx]
+        return (self._s("red_flag_qs")[RED_FLAG_INDEX[flag_id]]
+                + self._s("red_flag_q_suffix"))
+
     def _current_question(self) -> str:
         """The prompt for the current state/index, in the current
         language. Used when the user switches language mid-flow so the
@@ -374,11 +425,13 @@ class TriageSession:
         if self.state == State.RISKS:
             return self._s("risk_q1") if self._risk_step == 0 else self._s("risk_q2")
         if self.state == State.REDFLAG:
-            if self.red_flag_idx < len(RED_FLAGS):
-                return self._s("red_flag_qs")[self.red_flag_idx] + self._s("red_flag_q_suffix")
+            if self.red_flag_idx < len(self.red_flag_list):
+                return self._redflag_question()
             return self._s("classify_prompt")
         if self.state == State.CLASSIFY:
             return self._s("classify_prompt")
+        if self.state == State.FEBRILE_CHECK:
+            return self._s("febrile_check")
         if self.state == State.SCALE_IPSS:
             if self.ipss_idx < len(IPSS_ITEMS):
                 return self._s("ipss_qs")[self.ipss_idx]
@@ -406,7 +459,8 @@ class TriageSession:
         return prompt
 
     def expects_yes_no(self) -> bool:
-        if self.state in (State.START, State.RISKS, State.REDFLAG, State.SUMMARY):
+        if self.state in (State.START, State.RISKS, State.REDFLAG,
+                          State.FEBRILE_CHECK, State.SUMMARY):
             return True
         return self.state == State.SCALE_IIEF5 and self.is_sexually_active is None
 
@@ -441,6 +495,8 @@ class TriageSession:
             if self.check_deterioration(probe):
                 self.state = State.REDFLAG
                 self.red_flag_idx = 0
+                self.red_flag_list = [fid for fid, _ in RED_FLAGS]
+                self._pending_category = self.category
                 self._redflag_reasked = False
                 reply = (self._s("deterioration_reentry") + self._ask_redflag())
                 self._log_interaction("ai", reply)
@@ -452,11 +508,34 @@ class TriageSession:
 
     # ---------- START ----------
     def _handle_start(self, text: str) -> str:
+        # Only an EXPLICIT refusal ends the call here. Real call
+        # CA0b5dca7a4188f723e29d93b1acb015bc (2026-12-10) ended after 25s
+        # because the caller answered the consent question with "Hello?"
+        # and the LLM verdict for it was "no". The LLM verdict is
+        # therefore never trusted for ending the call: a rule-based
+        # refusal ("no", "아니오", ...) ends it, a rule-based or LLM
+        # "yes" proceeds, and anything ambiguous is re-asked TWICE
+        # (short) — a confused caller who keeps saying "Hello?" is
+        # only ended politely with clinic guidance on the THIRD
+        # ambiguous reply (real call CA8b40d57f0c210bb1d62decd556cd0890
+        # was cut off after two "Hello?"s under the old one-re-ask
+        # rule, while the caller heard no reply at all).
+        rule = llm.parse_yes_no(text)
+        if rule is True:
+            self.state = State.RISKS
+            self._risk_step = 0
+            return self._s("risk_q1")
+        if rule is False:
+            self.state = State.END
+            return self._s("decline")
         parsed = self.llm_client.query(text, "긍정/부정 답변")
         if parsed.get("yes_no") is True:
             self.state = State.RISKS
             self._risk_step = 0
             return self._s("risk_q1")
+        if self._consent_reasks < 2:
+            self._consent_reasks += 1
+            return self._s("consent_reask")
         self.state = State.END
         return self._s("decline")
 
@@ -513,9 +592,10 @@ class TriageSession:
                 return self._s("risk_q2")
             self._risk_reasked = False
             self.has_fever = False
-            self.state = State.REDFLAG
-            self.red_flag_idx = 0
-            return self._ask_redflag()
+            # Chief complaint comes first now: risks lead to CLASSIFY,
+            # and the targeted red-flag screen follows classification.
+            self.state = State.CLASSIFY
+            return self._s("classify_prompt")
         self._risk_reasked = False
         if yes_no is True:
             # Fever alone is an emergency for high-risk patients
@@ -527,17 +607,14 @@ class TriageSession:
             self.has_fever = True
         else:
             self.has_fever = False
-        self.state = State.REDFLAG
-        self.red_flag_idx = 0
-        return self._ask_redflag()
+        self.state = State.CLASSIFY
+        return self._s("classify_prompt")
 
     # ---------- REDFLAG ----------
     def _ask_redflag(self) -> str:
-        if self.red_flag_idx < len(RED_FLAGS):
-            return (self._s("red_flag_qs")[self.red_flag_idx]
-                    + self._s("red_flag_q_suffix"))
-        self.state = State.CLASSIFY
-        return self._s("classify_prompt")
+        if self.red_flag_idx < len(self.red_flag_list):
+            return self._redflag_question()
+        return self._route_after_screening()
 
     def _redflag_answer(self, flag_id: str, text: str):
         """True / False / None. A described symptom beats a "no" word."""
@@ -552,12 +629,11 @@ class TriageSession:
         return True if yes_no is True else None
 
     def _handle_redflag(self, text: str) -> str:
-        flag_id = RED_FLAGS[self.red_flag_idx][0]
+        flag_id = self.red_flag_list[self.red_flag_idx]
         answer = self._redflag_answer(flag_id, text)
         if answer is None and not self._redflag_reasked:
             self._redflag_reasked = True
-            return (self._s("red_flag_qs")[self.red_flag_idx]
-                    + self._s("red_flag_q_suffix"))
+            return self._redflag_question()
         if answer is not False:  # yes, or still unclear: safe side
             self.emergency = True
             self.state = State.EMERGENCY
@@ -566,20 +642,98 @@ class TriageSession:
         self.red_flag_idx += 1
         return self._ask_redflag()
 
-    # ---------- CLASSIFY ----------
+    # ---------- CLASSIFY (chief complaint first) ----------
     def _handle_classify(self, text: str) -> str:
+        """Ask the chief complaint FIRST, then screen only the red-flag
+        questions relevant to it. The full 8-question screen still runs
+        when the complaint is vague (no symptom found on the second
+        try) or spans more than one symptom group. Emergency rules stay
+        reachable from every path: any red-flag answer matching an
+        emergency pattern still triggers emergency guidance (see
+        _handle_redflag and _route_after_screening)."""
         self.main_symptom = text
         symptoms = llm.extract_symptoms(self.llm_client, text)
+        self.symptoms = symptoms
         flag = urgent_flag(symptoms, self.has_fever)
-        if flag:
+        if flag in ("flank_fever", "febrile_uti"):
             self.emergency = True
             self.state = State.EMERGENCY
             return self._emergency_reply(flag)
+        if flag == "febrile_uti_tiered":
+            # Fever + urinary symptoms, no escalation sign yet: ask one
+            # clarifying question (chills / dizziness) before any 911
+            # guidance. The infection category is remembered so the
+            # targeted screen can resume afterwards.
+            self._pending_category = classify(symptoms)
+            self._febrile_reasked = False
+            self.state = State.FEBRILE_CHECK
+            return self._s("febrile_check")
         if not symptoms and not self._classify_reasked:
             self._classify_reasked = True
             return self._s("restart")
         self.category = classify(symptoms)
-        recommended = recommended_scales(self.category, symptoms)
+        groups = {g for g, ids in SYMPTOM_GROUPS.items() if symptoms & ids}
+        if len(groups) != 1:
+            # Vague complaint, or multiple symptom groups (e.g. flank
+            # pain + hematuria): the full screen covers every
+            # emergency pattern.
+            return self._start_targeted_screen(self.category, full=True)
+        return self._start_targeted_screen(self.category,
+                                           group=next(iter(groups)))
+
+    def _start_targeted_screen(self, category: str, group: str = None,
+                               full: bool = False) -> str:
+        """Begin red-flag screening for the classified category.
+
+        full=True asks all 8 questions (vague complaint, multiple
+        symptom groups, or deterioration re-entry). Otherwise only the
+        questions in GROUP_FLAGS[group] are asked."""
+        self._pending_category = category
+        # RED_FLAGS is a list of (flag_id, question) tuples; the screen
+        # works on flag ids.
+        self.red_flag_list = ([fid for fid, _ in RED_FLAGS] if full
+                              else list(GROUP_FLAGS[group]))
+        self.red_flag_idx = 0
+        self._redflag_reasked = False
+        self.state = State.REDFLAG
+        return self._ask_redflag()
+
+    def _handle_febrile_check(self, text: str) -> str:
+        """One clarifying question for tiered febrile-UTI guidance:
+        fever + urinary symptoms without an escalation sign yet. Any
+        mention of shaking chills or dizziness (or a plain yes) sends
+        the caller to the immediate-911 path; a no (or a second
+        ambiguous answer) continues with the targeted infection screen
+        and same-day clinic guidance. "I don't know" is ambiguous, not
+        a no (parse_yes_no reads "don't" as no) — it is re-asked once."""
+        symptoms = llm.extract_symptoms(self.llm_client, text)
+        if "chills" in symptoms or "dizziness" in symptoms:
+            self.emergency = True
+            self.state = State.EMERGENCY
+            return self._emergency_reply("febrile_uti")
+        if llm.is_unsure(text):
+            if not self._febrile_reasked:
+                self._febrile_reasked = True
+                return self._s("febrile_check")
+            return self._start_targeted_screen("infection", group="infection")
+        yes_no = llm.parse_yes_no(text)
+        if yes_no is True:
+            self.emergency = True
+            self.state = State.EMERGENCY
+            return self._emergency_reply("febrile_uti")
+        if yes_no is False:
+            return self._start_targeted_screen("infection", group="infection")
+        if not self._febrile_reasked:
+            self._febrile_reasked = True
+            return self._s("febrile_check")
+        return self._start_targeted_screen("infection", group="infection")
+
+    def _route_after_screening(self) -> str:
+        """Route after red-flag screening completes with no emergency:
+        scales for voiding/erectile, info + summary for the rest.
+        The category was fixed at classification time (pending)."""
+        self.category = self._pending_category
+        recommended = recommended_scales(self.category, self.symptoms)
         if self.category == "voiding":
             self._needs_oabss = "OABSS" in recommended
             self.state = State.SCALE_IPSS
