@@ -28,6 +28,7 @@ EMERGENCY_REASONS = {
     "clot_retention": "혈괴로 막힌 요로는 세척과 원인 확인이 응급으로 필요합니다.",
     "neuro_signs": "척수 압박이 의심되어 즉시 영상 검사가 필요합니다.",
     "uncontrolled_pain": "조절되지 않는 통증과 구토는 탈수와 폐색 악화 신호일 수 있습니다.",
+    "febrile_uti": "배뇨 증상과 발열이 함께 있으면 신우신염·전립선염 가능성이 있어 즉시 평가가 필요합니다.",
     "high_risk_fever": "고위험군에서 발열은 빠른 악화 신호라 응급 평가가 필요합니다.",
 }
 
@@ -40,6 +41,7 @@ EMERGENCY_REASONS_EN = {
     "clot_retention": "A urinary tract blocked by blood clots requires emergency irrigation and investigation.",
     "neuro_signs": "Spinal cord compression is suspected, requiring immediate imaging.",
     "uncontrolled_pain": "Uncontrolled pain and vomiting can be signs of dehydration and worsening obstruction.",
+    "febrile_uti": "Urinary symptoms with fever may mean a kidney or prostate infection and need prompt evaluation.",
     "high_risk_fever": "Fever in a high-risk person is a sign of rapid deterioration and requires emergency evaluation.",
 }
 
@@ -60,17 +62,38 @@ CATEGORIES = {
     "stone": "요로결석 의심",
     "infection": "요로감염 의심",
     "erectile": "발기 문제",
+    "hematuria": "혈뇨 (정밀검사 필요)",
+    "scrotal": "고환 통증",
     "other": "기타",
 }
 
+VOIDING = {"weak_stream", "residual", "nocturia", "frequency", "urgency",
+           "intermittency", "straining"}
+
+
+def urgent_flag(symptoms: set, has_fever: bool = False) -> str | None:
+    """Combinations that must stop triage, using fever from any turn."""
+    if not (has_fever or "fever" in symptoms):
+        return None
+    if "flank_pain" in symptoms:
+        return "flank_fever"
+    if symptoms & (VOIDING | {"dysuria", "hematuria"}):
+        return "febrile_uti"
+    return None
+
+
 def classify(symptoms: set) -> str:
-    if symptoms & {"flank_pain", "hematuria", "stone_history"}:
+    if "testicular_pain" in symptoms:
+        return "scrotal"
+    if symptoms & {"flank_pain", "stone_history"}:
         return "stone"
-    if symptoms & {"dysuria"} and "fever" not in symptoms:
+    if "hematuria" in symptoms:
+        return "hematuria"
+    if "dysuria" in symptoms:
         return "infection"
-    if symptoms & {"weak_stream", "residual", "nocturia", "frequency", "urgency", "intermittency", "straining"}:
+    if symptoms & VOIDING:
         return "voiding"
-    if symptoms & {"erectile_difficulty"}:
+    if "erectile_difficulty" in symptoms:
         return "erectile"
     return "other"
 
