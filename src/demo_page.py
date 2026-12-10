@@ -54,7 +54,7 @@ def render_demo_html() -> str:
         </div>
         <a id="summary-link" class="summary-link" href="#" target="_blank" style="display: none;">View your visit summary</a>
         <footer>
-            <p>This demo is for organizing information before a visit and does not replace a diagnosis. If you cannot urinate at all or have severe pain, call 119 right away.</p>
+            <p>This demo is for organizing information before a visit and does not replace a diagnosis. If you cannot urinate at all or have severe pain, call 911 right away.</p>
         </footer>
     </div>
     <script>
