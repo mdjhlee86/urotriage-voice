@@ -98,13 +98,15 @@ def map_symptoms(text: str) -> set:
         "nocturia": ["밤에", "야간뇨", "자다 깨", "wake up at night", "night", "nocturia"],
         "frequency": ["자주", "빈뇨", "often", "frequent", "frequently"],
         "urgency": ["갑자기", "참기 힘든", "절박", "sudden urge", "can't hold", "hard to hold", "urgency"],
-        "dysuria": ["따갑", "아파요 소변 볼 때", "배뇨통", "볼 때 아", "볼 때마다 아", "hurts when i pee", "hurts to pee", "burning", "pain when urinating", "painful urination", "stings"],
+        "dysuria": ["따갑", "아파요 소변 볼 때", "배뇨통", "볼 때 아", "볼 때마다 아", "hurts when i pee", "hurts to pee", "burning", "burns", "pain when urinating", "painful urination", "stings"],
         "flank_pain": ["옆구리", "flank", "side pain", "pain in my side", "pain in your side", "side hurts", "back pain"],
         "hematuria": ["피가", "혈뇨", "빨간 소변", "blood in urine", "blood in my urine", "pee blood", "peeing blood", "hematuria", "bloody urine", "red urine"],
         "stone_history": ["결석 있었", "결석", "kidney stone", "had a stone", "stone before"],
         "erectile_difficulty": ["발기", "erection", "erectile"],
         "testicular_pain": ["고환", "testicle", "testicular"],
         "fever": ["열이", "열도", "열은", "열 나", "열 있", "열나", "발열", "오한", "fever", "chills"],
+        "chills": ["오한", "춥고 떨", "떨려", "떨림", "shaking chills", "chills", "rigors", "shivering"],
+        "dizziness": ["어지럼", "어지러", "어지러워", "dizzy", "dizziness", "lightheaded", "faint"],
         "intermittency": ["끊겨", "끊기", "stops and starts", "interrupted stream"],
         "straining": ["힘줘야", "힘을 줘야", "have to push", "strain to"],
     }
@@ -153,6 +155,7 @@ SYMPTOM_IDS = (
     "weak_stream", "residual", "nocturia", "frequency", "urgency",
     "intermittency", "straining", "dysuria", "flank_pain", "hematuria",
     "stone_history", "erectile_difficulty", "fever", "testicular_pain",
+    "chills", "dizziness",
 )
 
 
