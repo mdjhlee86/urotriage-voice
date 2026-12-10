@@ -107,7 +107,8 @@ RECOMMENDATIONS = {
     },
 }
 SEVERITY_EN = {"경증": "mild", "중등증": "moderate", "중증": "severe",
-               "정상": "normal", "경도-중등도": "mild-to-moderate"}
+               "정상": "normal", "경도-중등도": "mild-to-moderate",
+               "중등도": "moderate"}
 IPSS_ITEMS_KO = ["잔뇨감", "빈뇨", "간헐뇨", "절박뇨", "약한 소변줄기", "힘주기", "야간뇨"]
 IPSS_ITEMS_EN = ["incomplete emptying", "frequency", "intermittency",
                  "urgency", "weak stream", "straining", "nocturia"]
