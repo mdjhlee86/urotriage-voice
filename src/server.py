@@ -553,8 +553,8 @@ async def create_call(request: Request):
             }) + "\n")
         return JSONResponse(status_code=202, content={
             "status": "pending",
-            "reason": "number_not_purchased",
-            "detail": "Outbound calls are not live yet — no Twilio number is provisioned (Twilio requires a compliance profile with government ID before a number can be purchased). Your request is recorded as pending. You can test the live agent right now in your browser: https://urotriage.nasforth.shop/demo"
+            "reason": "calls_disabled",
+            "detail": "Outbound calls are currently disabled. The agent number +1 (877) 588-7785 is live — you can test the live agent right now in your browser: https://urotriage.nasforth.shop/demo. Your request is recorded as pending."
         })
 
     async with httpx.AsyncClient() as client:
