@@ -106,6 +106,26 @@ def health_check():
     }
 
 
+@app.get("/session/{session_id}/transcript")
+def get_session_transcript(session_id: str):
+    """Live transcript of an in-progress relay session (read-only).
+
+    The QA caller polls this after each agent turn to detect a re-ask:
+    without it the driver is index-driven and a single agent re-ask
+    silently shifts every later scripted answer by one (run
+    cbf0d313f37f: a garbled IPSS answer triggered a re-ask, the driver
+    sent the next script line as the re-ask answer, and the QoL slot
+    ended up receiving the summary-confirm "Yes"). Only in-memory
+    sessions are visible; ended sessions are in sessions/<id>.json.
+    """
+    session = active_sessions.get(session_id)
+    if session is None:
+        return JSONResponse(status_code=404,
+                            content={"detail": "session not found"})
+    return {"session_id": session_id, "state": session.state.name,
+            "transcript": session.transcript}
+
+
 async def _send_reply(websocket: WebSocket, reply: str, first: bool = False):
     """Split a reply into <=500-char plain-text chunks, wrap each chunk
     in SSML (85% speaking rate), and send them as text tokens; the last
@@ -146,6 +166,22 @@ GREETING_DELAY_S = 1.0
 # arrives within this window the question is re-asked once; after a
 # second silent window the call ends politely with clinic guidance.
 NO_RESPONSE_TIMEOUT_S = 22.0
+# Speech-rate estimate for the watchdog grace (run 962d959633ed):
+# Google TTS runs ~150 wpm at 100%; at the 85% SSML rate that is
+# ~127 wpm, so 120 wpm is a conservative estimate. The spoken summary
+# is ~52 words (~26 s) -- longer than the 22 s window -- and the
+# watchdog used to fire mid-summary and re-ask the summary-confirm
+# question while the summary was still playing. The watchdog window
+# measures silence AFTER the agent stops speaking, so arm() adds the
+# estimated speech time of the turn just sent.
+SPEECH_WPM_EST = 120.0
+
+
+def _estimate_speech_seconds(text: str) -> float:
+    """Conservative spoken duration of a reply, in seconds."""
+    return len((text or "").split()) / SPEECH_WPM_EST * 60.0
+
+
 # Cut-off guard (run 5b295a2ef9cd, 2026-12-10): a caller who answers
 # while the question is still playing (barge-in) never heard the whole
 # question. A prompt arriving this soon after the question was sent is
@@ -168,7 +204,11 @@ class NoResponseWatchdog:
     cancel() (on any prompt/DTMF) drops the window and resets the
     re-ask budget. On first expiry on_reask() runs and a second window
     starts; on second expiry on_give_up() runs. A stale task (old
-    generation) never fires.
+    generation) never fires. The window is timeout_s PLUS the
+    estimated speech time of the turn just sent (arm(utterance_s=...)),
+    so the timer measures silence after the agent stops speaking, not
+    from when the turn was sent -- a long turn can no longer be cut
+    off by its own watchdog.
     """
 
     def __init__(self, timeout_s, still_waiting, on_reask, on_give_up):
@@ -179,13 +219,27 @@ class NoResponseWatchdog:
         self._task = None
         self._gen = 0
         self._reasked = False
+        # Grace added to the window for the turn just sent (see arm()):
+        # the window measures silence AFTER the agent stops speaking.
+        self._grace_s = 0.0
 
-    async def arm(self):
+    async def arm(self, utterance_s=None):
+        """Start a no-response window.
+
+        utterance_s is the estimated speech time of the turn just
+        sent: the window is timeout_s measured from when the agent
+        STOPS speaking, so a long turn (the spoken summary runs
+        ~26 s) is never interrupted by its own watchdog. Passing None
+        keeps the previous grace (the re-ask window re-asks the same
+        question, so its speech time is ~the same).
+        """
         if self._task is not None:
             self._task.cancel()
             self._task = None
         if not self._still_waiting():
             return
+        if utterance_s is not None:
+            self._grace_s = max(0.0, utterance_s)
         self._gen += 1
         gen = self._gen
         self._task = asyncio.create_task(self._run(gen))
@@ -198,7 +252,7 @@ class NoResponseWatchdog:
 
     async def _run(self, gen):
         try:
-            await asyncio.sleep(self.timeout_s)
+            await asyncio.sleep(self.timeout_s + self._grace_s)
         except asyncio.CancelledError:
             return
         if gen != self._gen or not self._still_waiting():
@@ -330,7 +384,8 @@ async def websocket_endpoint(websocket: WebSocket):
                 await _wait_for_media_ready()
                 _note_question_sent()
                 await _send_reply(websocket, first_prompt, first=True)
-                await watchdog.arm()
+                await watchdog.arm(
+                    utterance_s=_estimate_speech_seconds(first_prompt))
 
             elif msg_type == "prompt":
                 if session_id and session_id in active_sessions:
@@ -363,13 +418,15 @@ async def websocket_endpoint(websocket: WebSocket):
                             f"interrupt_after={(interrupted - pending_question['sent_at']) * 1000:.0f}ms")
                         _note_question_sent(reasked=True)
                         await _send_reply(websocket, reply)
-                        await watchdog.arm()
+                        await watchdog.arm(
+                            utterance_s=_estimate_speech_seconds(reply))
                         _maybe_end_call(websocket, session_id, reply)
                         continue
                     reply = await asyncio.to_thread(session.handle, prompt_text)
                     _note_question_sent()
                     await _send_reply(websocket, reply)
-                    await watchdog.arm()
+                    await watchdog.arm(
+                        utterance_s=_estimate_speech_seconds(reply))
                     _maybe_end_call(websocket, session_id, reply)
 
             elif msg_type == "interrupt":
@@ -391,7 +448,8 @@ async def websocket_endpoint(websocket: WebSocket):
                     reply = await asyncio.to_thread(session.handle_dtmf, digit)
                     _note_question_sent()
                     await _send_reply(websocket, reply)
-                    await watchdog.arm()
+                    await watchdog.arm(
+                        utterance_s=_estimate_speech_seconds(reply))
                     _maybe_end_call(websocket, session_id, reply)
 
             elif msg_type == "disconnect":
