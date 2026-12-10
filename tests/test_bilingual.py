@@ -10,16 +10,16 @@ from llm import parse_yes_no, parse_int_in_range, map_symptoms, detect_language_
 from engine import score_ipss
 
 
-def _to_redflag(session, lang="en"):
+def _to_classify(session, lang="en"):
     """Drive a fresh session through consent + both risk questions
-    (both 'no') and leave it at the first red-flag question."""
+    (both 'no') and leave it at the chief-complaint question."""
     no = "아니오" if lang == "ko" else "no"
     yes = "네" if lang == "ko" else "yes"
     session.start()
     session.handle(yes)
     session.handle(no)  # risk Q1
     session.handle(no)  # risk Q2 (fever)
-    assert session.state == State.REDFLAG
+    assert session.state == State.CLASSIFY
 
 
 def test_english_default_greeting():
@@ -53,11 +53,11 @@ def test_switch_ko_to_en():
 
 def test_switch_mid_ipss_preserves_position():
     session = TriageSession()
-    _to_redflag(session)
-    for _ in range(8):
-        session.handle("no")
-    assert session.state == State.CLASSIFY
+    _to_classify(session)
     session.handle("weak stream and waking up at night")
+    assert session.state == State.REDFLAG
+    session.handle("no")  # targeted: anuria no
+    session.handle("no")  # targeted: uncontrolled pain no
     assert session.state == State.SCALE_IPSS
     session.handle("3")
     session.handle("2")
@@ -83,12 +83,14 @@ def test_switch_mid_ipss_preserves_position():
 
 def test_switch_during_redflag_then_emergency():
     session = TriageSession()
-    _to_redflag(session)
-    session.handle("no")  # Q1 anuria: no
+    _to_classify(session)
+    # Stone complaint -> targeted screen asks the flank-fever question first.
+    session.handle("I have side pain")
+    assert session.state == State.REDFLAG
     reply = session.handle("한국어로 바꿔줘")
     assert session.lang == "ko"
     assert session.state == State.REDFLAG
-    assert "옆구리" in reply  # Q2 re-asked in Korean
+    assert "옆구리" in reply  # flank-fever question re-asked in Korean
     reply = session.handle("옆구리가 아프고 열이 나요")
     assert session.state == State.EMERGENCY
     assert session.emergency is True
@@ -106,7 +108,7 @@ def test_high_risk_fever_diabetes_en():
     reply = session.handle("yes, I have a fever")
     assert session.state == State.EMERGENCY
     assert session.emergency is True
-    assert "119" in reply
+    assert "911" in reply
 
 
 def test_high_risk_fever_age75_ko():
@@ -127,12 +129,19 @@ def test_fever_without_risk_continues():
     session.handle("yes")
     session.handle("no")  # no risk factors
     reply = session.handle("yes")  # fever, but no risk factors
-    assert session.state == State.REDFLAG
+    assert session.state == State.CLASSIFY
     assert session.emergency is False
     assert session.has_fever is True
-    for _ in range(8):
-        session.handle("no")
-    assert session.state == State.CLASSIFY
+    # Fever + voiding symptoms -> tiered febrile check, not immediate 911.
+    reply = session.handle("weak stream and waking up at night")
+    assert session.state == State.FEBRILE_CHECK
+    assert session.emergency is False
+    reply = session.handle("no")  # no chills/dizziness
+    assert session.state == State.REDFLAG
+    session.handle("no")  # flank_fever: no
+    session.handle("no")  # uncontrolled pain: no
+    assert session.state == State.SUMMARY
+    assert session.emergency is False
 
 
 def test_english_parsers():
