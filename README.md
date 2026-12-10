@@ -1,0 +1,98 @@
+# UroTriage Voice
+
+A voice AI agent that triages urology symptoms over a phone call — and hands the clinic a ready-to-use summary.
+
+Built for the **Twilio Voice AI** track on Devpost. One call: emergency screening first, then condition classification, then validated symptom scales filled in by conversation, then treatment-option guidance for kidney stones.
+
+> **Disclaimer:** UroTriage Voice is a research prototype, not a medical device. It does **not** diagnose or prescribe. It classifies, scores, and guides. Any guidance must be confirmed by a licensed clinician. Do not use it for patient care without regulatory review.
+
+## What it does
+
+1. **Emergency screening first.** Red flags — acute urinary retention, obstructed infected stone, testicular torsion, priapism over 4 hours, Fournier's gangrene — trigger an immediate 119 / emergency-room instruction and stop triage.
+2. **Condition classification.** Non-emergency callers are classified into voiding dysfunction, urinary stone, urinary tract infection, or erectile dysfunction.
+3. **Validated scales, filled in by conversation.** IPSS (0–35), OABSS (0–15), and IIEF-5 (5–25), using the validated wording in English or Korean. Scoring is done by **deterministic code only** — the LLM never computes a score.
+4. **Stone treatment options.** For suspected stones, it explains natural passage, medical expulsive therapy, ESWL, URS, and PCNL with pros and cons (EAU-based).
+5. **A printable summary.** When the call ends, a one-page summary (classification, scale totals and sub-scores, severity, key answers, recommended path, unanswered items) is available at a per-session random token URL, printable for the clinic. An SMS link can be requested.
+
+## Safety design
+
+- **Deterministic safety layer.** Emergency screening, branching, and all scale scoring live in `src/engine.py` — plain code with unit tests. The LLM only maps natural language to answers and drafts response sentences. It cannot relax a rule or change a score.
+- **One re-ask, then "unanswered".** Ambiguous answers are asked once more, then recorded as unanswered — never guessed.
+- **Bilingual.** English by default; "switch to Korean" / "한국어로 바꿔줘" (and back) at any time, without losing state or recorded answers.
+- **No patient data leaves the call.** Sessions are stored as local JSON; summary pages are token-gated and HTML-escaped.
+
+## Architecture
+
+```
+Phone call (US number)
+  → Twilio Conversation Relay (WebSocket, real-time voice)
+  → Relay server (FastAPI + uvicorn, Python)
+      ├─ Deterministic layer: red-flag rules, branching, scale scoring (engine.py)
+      └─ LLM layer: natural-language understanding, response wording (llm.py)
+  → Summary web page (printable, token-gated)
+  → Browser text demo — try the live agent without a phone: `GET /demo` + `POST /api/chat`
+  → Call trigger page ("Call me" requests are recorded as pending until a Twilio number is provisioned)
+```
+
+| File | Role |
+|---|---|
+| `src/engine.py` | Deterministic scoring: red flags, classification, IPSS / OABSS / IIEF-5, stone options |
+| `src/state_machine.py` | Conversation state machine: START → RISKS → REDFLAG → CLASSIFY → SCALE_* → SUMMARY → END |
+| `src/llm.py` | NLU: rule-based parsers first, optional LLM (DeepSeek) for free-form answers |
+| `src/demo_page.py` | Browser text demo page (`GET /demo`, `POST /api/chat`) — same state machine, text-driven |
+| `src/server.py` | FastAPI WebSocket relay + summary web endpoints |
+| `src/summary_page.py` | Printable HTML summary renderer |
+| `src/trigger_page.py` | "Call me" page for test calls (pending until a Twilio number is provisioned) |
+| `src/twilio_config.py` | Twilio settings, read from environment only |
+| `tests/` | Unit, integration, and end-to-end tests (41 tests) |
+
+## Run it locally
+
+```bash
+python3 -m pip install -r requirements.txt
+./run.sh        # serves on :8766 by default
+```
+
+Optional LLM (free-form answers only; rules-only mode works without it):
+
+```bash
+mkdir -p ~/.config/urotriage
+printf '%s\n' 'DEEPSEEK_API_KEY=your-key-here' > ~/.config/urotriage/env
+chmod 600 ~/.config/urotriage/env
+```
+
+Never commit the key. It is loaded from the environment file, never from the repository.
+
+### Endpoints
+
+- `GET /health` — `{"status":"ok","llm":bool,"sessions":n,"summary_pages":n}`
+- `WS /relay` — Twilio Conversation Relay (setup / prompt / interrupt / dtmf / disconnect)
+- `GET /summary/{token}` — printable summary for one ended call (404 for unknown tokens)
+- `POST /summary/{token}/sms {"phone": "+15551234567"}` — records an SMS request (pending until a Twilio number is configured)
+- `GET /demo` — live text demo of the same agent in your browser; `POST /api/chat {"message": "..."}` drives the same state machine and returns `{reply, state, session_id, done, summary_token, summary_url}`
+- `GET /trigger` — "Call me" page; `POST /api/call` records a call request as pending until a Twilio number is configured (Twilio requires a compliance profile with government ID before a number can be purchased)
+- `GET/POST /twiml` — TwiML connecting a call to the Conversation Relay
+
+### Twilio setup (optional — the browser demo works without it)
+
+1. Create a Twilio account and buy a US phone number (note: Twilio requires a compliance profile, in some cases with government ID, before a number can be purchased).
+2. Set the number's voice webhook to your `/twiml` URL, or use the trigger page.
+3. Set environment variables: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, `TWILIO_CALLS_ENABLED=true`, `UROTRIAGE_PUBLIC_URL` (your public `https://…` base URL; the relay WebSocket must be reachable as `wss://`).
+
+## Tests
+
+```bash
+python3 -m pytest tests/ -q
+```
+
+- 41 tests: engine (8), state machine (9), bilingual (9), summary web (2), trigger (4), chat demo (9)
+- End-to-end: `tests/e2e_test.py` drives 10 live WebSocket scenarios (3 emergency, 2 IPSS, 1 OABSS, 1 IIEF-5, 2 stone, 1 infection) against a running server and asserts state transitions, scores, and summary content.
+- Latency: 238 measured turns, mean 0.43 s, max 1.21 s, p95 0.98 s (`tests/e2e_latency.json`).
+
+## Cost
+
+Runs inside the Twilio Devpost $25 promo credit: a US number costs about $1/month, calls about $0.01–0.02/minute. The server runs on existing infrastructure. The LLM is used only for free-form understanding, so calls are minimal.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
