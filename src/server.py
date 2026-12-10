@@ -141,6 +141,12 @@ async def _send_reply(websocket: WebSocket, reply: str, first: bool = False):
             "type": "text",
             "token": _wrap_ssml(chunk),
             "last": i == len(chunks) - 1,
+            # NOTE (2026-12-10): "preemptible": True was tried here and
+            # REVERTED -- two QA runs (0e5def210590, 141c56503f1b) showed
+            # no change (turn-2 latency still 12.4s/13.9s, barge-in stop
+            # still ~10s, window-capped). Twilio does not preempt the
+            # playing utterance with the next reply in this setup, so the
+            # flag is a no-op for the barge-in tail. See HANDOFF.
         })
 
 
