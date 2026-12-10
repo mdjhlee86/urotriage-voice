@@ -15,16 +15,19 @@ import asyncio
 import os
 import sys
 import json
+import httpx
 import uuid
 import secrets
 import re
+import time
 from datetime import datetime, timezone
+from xml.sax.saxutils import escape
 
 # Import that works both as `uvicorn server:app` from src/ and as
 # `python3 src/server.py` from the repo root.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from state_machine import TriageSession, State  # noqa: E402
-from llm import llm_available  # noqa: E402
+from llm import llm_available, detect_language_switch  # noqa: E402
 from summary_page import render_summary_html #noqa: E402
 from demo_page import render_demo_html # noqa: E402
 from trigger_page import render_trigger_html # noqa: E402
@@ -103,25 +106,216 @@ def health_check():
     }
 
 
-async def _send_reply(websocket: WebSocket, reply: str):
-    """Split a reply into <=500-char text tokens; the last chunk of a
-    turn always carries "last": true so Twilio knows the turn ended."""
-    if not reply:
-        await websocket.send_json({"type": "text", "token": "", "last": True})
+async def _send_reply(websocket: WebSocket, reply: str, first: bool = False):
+    """Split a reply into <=500-char plain-text chunks, wrap each chunk
+    in SSML (85% speaking rate), and send them as text tokens; the last
+    chunk of a turn always carries "last": true so Twilio knows the turn
+    ended. An empty reply sends NOTHING: an empty text token used to be
+    recorded as a phantom AI turn ("") after the call had effectively
+    ended (real call CA0b5dca7a4188f723e29d93b1acb015bc)."""
+    if not reply or not reply.strip():
         return
     chunks = [reply[i:i + 500] for i in range(0, len(reply), 500)]
     for i, chunk in enumerate(chunks):
         await websocket.send_json({
             "type": "text",
-            "token": chunk,
+            "token": _wrap_ssml(chunk),
             "last": i == len(chunks) - 1,
         })
+
+
+# Conversation Relay passes SSML tags through inside text tokens
+# (Twilio changelog: SSML is supported when ttsProvider is Google or
+# Amazon). Google Cloud TTS requires every SSML document to be wrapped
+# in a <speak> root element
+# (https://cloud.google.com/text-to-speech/docs/ssml): the previous
+# version sent bare <prosody> tags with no <speak> wrapper, Google
+# rejected the synthesis (400 invalid XML), and the caller heard
+# NOTHING on real call CA8b40d57f0c210bb1d62decd556cd0890 — while the
+# first call with plain text (no SSML) was heard fine. Twilio's own
+# changelog example shows inline tags only for ElevenLabs <phoneme>;
+# for Google the <speak> wrapper is mandatory. The TwiML below pins
+# ttsProvider="Google" and every token is a complete <speak> document,
+# so a failed synthesis can no longer fail silently.
+TTS_RATE = "85%"
+GREETING_DELAY_S = 1.0
+
+# No-response watchdog (run 6528c71c25c1, 2026-12-10): Twilio STT
+# swallowed the single word "Zero", no prompt ever arrived, and the
+# call sat silent forever. After asking a question, if no prompt/DTMF
+# arrives within this window the question is re-asked once; after a
+# second silent window the call ends politely with clinic guidance.
+NO_RESPONSE_TIMEOUT_S = 22.0
+# Cut-off guard (run 5b295a2ef9cd, 2026-12-10): a caller who answers
+# while the question is still playing (barge-in) never heard the whole
+# question. A prompt arriving this soon after the question was sent is
+# re-asked once instead of being consumed.
+CUTOFF_GUARD_S = 1.5
+# States in which the server has just asked a question and awaits an
+# answer. START (greeting/consent) is watched by the watchdog but NOT
+# by the cut-off guard: consent already has its own re-ask logic.
+QUESTION_STATES = frozenset({
+    State.RISKS, State.REDFLAG, State.CLASSIFY, State.FEBRILE_CHECK,
+    State.SCALE_IPSS, State.SCALE_OABSS, State.SCALE_IIEF5, State.SUMMARY,
+})
+WATCHDOG_STATES = QUESTION_STATES | {State.START}
+
+
+class NoResponseWatchdog:
+    """One-shot-per-question no-response timer for a relay session.
+
+    arm() starts a window while the session is in a waiting state;
+    cancel() (on any prompt/DTMF) drops the window and resets the
+    re-ask budget. On first expiry on_reask() runs and a second window
+    starts; on second expiry on_give_up() runs. A stale task (old
+    generation) never fires.
+    """
+
+    def __init__(self, timeout_s, still_waiting, on_reask, on_give_up):
+        self.timeout_s = timeout_s
+        self._still_waiting = still_waiting
+        self._on_reask = on_reask
+        self._on_give_up = on_give_up
+        self._task = None
+        self._gen = 0
+        self._reasked = False
+
+    async def arm(self):
+        if self._task is not None:
+            self._task.cancel()
+            self._task = None
+        if not self._still_waiting():
+            return
+        self._gen += 1
+        gen = self._gen
+        self._task = asyncio.create_task(self._run(gen))
+
+    def cancel(self):
+        if self._task is not None:
+            self._task.cancel()
+            self._task = None
+        self._reasked = False
+
+    async def _run(self, gen):
+        try:
+            await asyncio.sleep(self.timeout_s)
+        except asyncio.CancelledError:
+            return
+        if gen != self._gen or not self._still_waiting():
+            return
+        if not self._reasked:
+            self._reasked = True
+            await self._on_reask()
+            await self.arm()  # second window
+        else:
+            await self._on_give_up()
+
+
+def _log_event(session_id: str, event: str, detail: str = ""):
+    """One line per relay event (prompt / interrupt / dtmf / watchdog /
+    cut-off re-ask) so a future stall is diagnosable from the log alone."""
+    ts = datetime.now(timezone.utc).isoformat()
+    print(f"[{ts}] {session_id} event={event} {detail}".strip(),
+          flush=True)
+
+
+def _wrap_ssml(chunk: str) -> str:
+    """Slow one spoken chunk to 85% speaking rate. The chunk is a
+    complete SSML document (<speak> root required by Google TTS);
+    each chunk is synthesized separately, so the wrapper is applied
+    per chunk, not per turn."""
+    body = escape(chunk)
+    return f'<speak><prosody rate="{TTS_RATE}">{body}</prosody></speak>'
+
+
+async def _wait_for_media_ready() -> None:
+    """Wait for the call's media path to be fully established before
+    the first greeting is spoken. The first real call's opening words
+    were clipped because the greeting went out the instant the
+    WebSocket opened; a server-side pause is the reliable fix (an
+    SSML <break> cannot help if synthesis itself fails)."""
+    await asyncio.sleep(GREETING_DELAY_S)
+
+
+async def _close_after(websocket: WebSocket, session_id: str, delay: float):
+    """End the call cleanly once the session is over: wait for the last
+    spoken reply to finish playing, then close the WebSocket (Twilio
+    ends the call when the relay socket drops)."""
+    await asyncio.sleep(delay)
+    session = active_sessions.get(session_id)
+    if session is not None and session.state == State.END:
+        try:
+            await websocket.close()
+        except Exception:
+            pass
+
+
+def _maybe_end_call(websocket: WebSocket, session_id: str, reply: str):
+    """After a reply that leaves the session in END, schedule a clean
+    hang-up once the reply has finished playing (~12 chars/s at the
+    85% TTS rate, plus a 2s buffer)."""
+    session = active_sessions.get(session_id)
+    if session is None or session.state != State.END:
+        return
+    delay = len(reply) / 12.0 + 2.0
+    asyncio.create_task(_close_after(websocket, session_id, delay))
 
 
 @app.websocket("/relay")
 async def websocket_endpoint(websocket: WebSocket):
     await websocket.accept()
     session_id = None
+    # Last question sent on this connection (for the cut-off guard):
+    # sent_at is a monotonic timestamp, reasked records the one
+    # guard re-ask allowed per question, interrupt_at records the first
+    # barge-in that arrived while this question was playing (None if
+    # the caller let it play out).
+    pending_question = {"sent_at": None, "reasked": False,
+                        "interrupt_at": None}
+
+    def _note_question_sent(reasked: bool = False):
+        sess = active_sessions.get(session_id) if session_id else None
+        if sess is not None and sess.state in QUESTION_STATES:
+            pending_question["sent_at"] = time.monotonic()
+            pending_question["reasked"] = reasked
+            pending_question["interrupt_at"] = None
+        else:
+            pending_question["sent_at"] = None
+            pending_question["reasked"] = False
+            pending_question["interrupt_at"] = None
+
+    async def _watchdog_reask():
+        sess = active_sessions.get(session_id) if session_id else None
+        if sess is None:
+            return
+        reply = sess._s("no_response_reask") + sess._current_question()
+        sess._log_interaction("ai", reply)
+        _log_event(session_id, "watchdog-reask",
+                   f"state={sess.state.name}")
+        _note_question_sent(reasked=True)
+        await _send_reply(websocket, reply)
+
+    async def _watchdog_give_up():
+        sess = active_sessions.get(session_id) if session_id else None
+        if sess is None:
+            return
+        reply = sess._s("no_response_end")
+        sess.state = State.END
+        sess._log_interaction("ai", reply)
+        _log_event(session_id, "watchdog-end",
+                   f"state={sess.state.name}")
+        await _send_reply(websocket, reply)
+        _maybe_end_call(websocket, session_id, reply)
+
+    watchdog = NoResponseWatchdog(
+        NO_RESPONSE_TIMEOUT_S,
+        still_waiting=lambda: (
+            session_id is not None
+            and session_id in active_sessions
+            and active_sessions[session_id].state in WATCHDOG_STATES),
+        on_reask=_watchdog_reask,
+        on_give_up=_watchdog_give_up,
+    )
     try:
         while True:
             data = await websocket.receive_json()
@@ -133,34 +327,82 @@ async def websocket_endpoint(websocket: WebSocket):
                 active_sessions[session_id] = session
                 print(f"[{datetime.now()}] Session started: {session_id}", flush=True)
                 first_prompt = session.start()
-                await websocket.send_json(
-                    {"type": "text", "token": first_prompt, "last": False})
+                await _wait_for_media_ready()
+                _note_question_sent()
+                await _send_reply(websocket, first_prompt, first=True)
+                await watchdog.arm()
 
             elif msg_type == "prompt":
                 if session_id and session_id in active_sessions:
                     session = active_sessions[session_id]
                     prompt_text = data.get("voicePrompt") or data.get("text") or ""
+                    watchdog.cancel()
+                    _log_event(session_id, "prompt", repr(prompt_text[:120]))
+                    interrupted = pending_question["interrupt_at"]
+                    if (pending_question["sent_at"] is not None
+                            and interrupted is not None
+                            and not pending_question["reasked"]
+                            and session.state in QUESTION_STATES
+                            and (interrupted - pending_question["sent_at"]) < CUTOFF_GUARD_S
+                            and detect_language_switch(prompt_text) is None
+                            and not session.check_deterioration(prompt_text)):
+                        # Cut-off question (run 5b295a2ef9cd): the caller
+                        # barged in before they could have heard the whole
+                        # question. Re-ask it once; do not consume the
+                        # answer. (The guard keys on the interrupt, not
+                        # on prompt speed: a fast answer with no
+                        # interrupt means the caller heard the question.)
+                        pending_question["reasked"] = True
+                        reply = (session._s("reask_cutoff")
+                                 + session._current_question())
+                        session._log_interaction("user", prompt_text)
+                        session._log_interaction("ai", reply)
+                        _log_event(
+                            session_id, "cutoff-reask",
+                            f"state={session.state.name} "
+                            f"interrupt_after={(interrupted - pending_question['sent_at']) * 1000:.0f}ms")
+                        _note_question_sent(reasked=True)
+                        await _send_reply(websocket, reply)
+                        await watchdog.arm()
+                        _maybe_end_call(websocket, session_id, reply)
+                        continue
                     reply = await asyncio.to_thread(session.handle, prompt_text)
+                    _note_question_sent()
                     await _send_reply(websocket, reply)
+                    await watchdog.arm()
+                    _maybe_end_call(websocket, session_id, reply)
 
             elif msg_type == "interrupt":
-                # Barge-in: stop current speech.
+                # Barge-in: stop current speech. Record when it arrived:
+                # the cut-off guard keys on an interrupt that landed
+                # while the current question was still playing.
+                _log_event(session_id, "interrupt")
+                if (pending_question["sent_at"] is not None
+                        and pending_question["interrupt_at"] is None):
+                    pending_question["interrupt_at"] = time.monotonic()
                 await websocket.send_json({"type": "text", "token": "", "last": True})
 
             elif msg_type == "dtmf":
                 if session_id and session_id in active_sessions:
                     session = active_sessions[session_id]
                     digit = str(data.get("digit", ""))
+                    watchdog.cancel()
+                    _log_event(session_id, "dtmf", f"digit={digit}")
                     reply = await asyncio.to_thread(session.handle_dtmf, digit)
+                    _note_question_sent()
                     await _send_reply(websocket, reply)
+                    await watchdog.arm()
+                    _maybe_end_call(websocket, session_id, reply)
 
             elif msg_type == "disconnect":
+                _log_event(session_id, "disconnect")
                 break
             # Unknown message types are ignored.
 
     except WebSocketDisconnect:
         pass
     finally:
+        watchdog.cancel()
         if session_id and session_id in active_sessions:
             session = active_sessions.pop(session_id)
             token = save_session_summary(session_id, session)
@@ -287,7 +529,14 @@ async def create_call(request: Request):
 @app.api_route("/twiml", methods=["GET", "POST"])
 async def get_twiml(request: Request):
     ws_url = twilio_config.relay_ws_url()
-    twiml = f'<Response><Connect><ConversationRelay url="{ws_url}"/></Connect></Response>'
+    # ttsProvider="Google": the default (ElevenLabs) supports only the
+    # <phoneme> SSML tag, so <prosody rate> would be ignored there.
+    # Google TTS honors <prosody rate="85%"> and <break> in the text
+    # tokens the relay sends. language="en-US" is the default, stated
+    # explicitly. No welcomeGreeting: the server speaks the greeting.
+    twiml = (f'<Response><Connect><ConversationRelay url="{ws_url}" '
+             f'ttsProvider="Google" language="en-US"/>'
+             f'</Connect></Response>')
     return PlainTextResponse(twiml, media_type="application/xml")
 
 
