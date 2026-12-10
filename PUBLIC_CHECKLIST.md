@@ -2,8 +2,11 @@
 
 Target public repo: `mdjhlee86/urotriage-voice` (public, MIT).
 Snapshot source: private repo `mdjhlee86/twilio-nocturia-hotline`, OCI
-`/home/ubuntu/urotriage-server` (commit state as of 2026-12-10 stage 3).
-Local snapshot: `~/workspace/urotriage-public/` (188K, 21 files).
+`/home/ubuntu/urotriage-server` (commit state as of 2026-12-10 stage 4).
+Local snapshot: `~/workspace/urotriage-public/` (25 files, incl. browser demo).
+
+> Status 2026-12-10: repo created and files pushed —
+> https://github.com/mdjhlee86/urotriage-voice (public, MIT, 25 files).
 
 ## Secret / PII audit (2026-12-10)
 
@@ -18,18 +21,18 @@ numbers, names, addresses, and account emails. Result: clean.
 - `src/sessions/` (call session JSONs, `sms_requests.jsonl`) is excluded
   via `.gitignore` and was not copied into the snapshot.
 
-## Included (21 files)
+## Included (25 files)
 
 - `README.md` (public, English), `LICENSE` (MIT), `.gitignore`, `DESIGN.md`
 - `src/`: engine.py, llm.py, server.py, state_machine.py, summary_page.py,
-  trigger_page.py, twilio_config.py
+  trigger_page.py, twilio_config.py, demo_page.py (browser text demo)
 - `tests/`: test_engine.py, test_state_machine.py, test_bilingual.py,
-  test_summary_web.py, test_trigger.py, e2e_test.py, smoke_test.py,
+  test_summary_web.py, test_trigger.py, test_chat_demo.py, e2e_test.py, smoke_test.py,
   e2e_latency.json
 - `requirements.txt`, `run.sh`, `urotriage.service`
 
-Byte check: all 7 `src/*.py` sha256 hashes match OCI
-`/home/ubuntu/urotriage-server/src/*.py` exactly (verified 2026-12-10).
+Byte check: all `src/*.py` sha256 hashes match OCI
+`/home/ubuntu/urotriage-server/src/*.py` exactly (verified 2026-12-10, stage 4).
 
 No file exceeds 200KB, so GitHub API sync is possible — but prefer
 `git push` for the public repo creation anyway (single history import).
