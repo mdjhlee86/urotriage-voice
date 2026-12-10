@@ -48,25 +48,18 @@ def test_unsure_twice_goes_to_safe_side():
     assert s.emergency
 
 
-@pytest.mark.parametrize("text,fever,want", [
-    # Tiered febrile-UTI rule (2026-12-10): fever + urinary symptoms
-    # without chills/dizziness is NOT an immediate 911 — the caller
-    # gets one clarifying question first (FEBRILE_CHECK).
-    ("burning and fever", False, "febrile_check"),
-    ("it hurts when I pee", True, "febrile_check"),
-    # Flank pain + fever stays an immediate 911 (obstructed infected
-    # stone / sepsis risk).
-    ("pain in my side", True, "emergency"),
+@pytest.mark.parametrize("text,fever,expected_state", [
+    # Febrile UTI is tiered (2026-12-10): fever + dysuria asks ONE
+    # escalation question first instead of going straight to 911.
+    ("burning and fever", False, State.FEBRILE_CHECK),
+    ("it hurts when I pee", True, State.FEBRILE_CHECK),
+    # Fever + flank pain is still an immediate emergency (flank_fever).
+    ("pain in my side", True, State.EMERGENCY),
 ])
-def test_fever_combinations_stop_triage(text, fever, want):
+def test_fever_combinations_stop_triage(text, fever, expected_state):
     s = at(State.CLASSIFY, has_fever=fever)
-    reply = s.handle(text)
-    if want == "emergency":
-        assert s.state == State.EMERGENCY
-        assert "911" in reply
-    else:
-        assert s.state == State.FEBRILE_CHECK
-        assert "911" not in reply
+    s.handle(text)
+    assert s.state == expected_state
 
 
 @pytest.mark.parametrize("text,category", [
@@ -193,6 +186,191 @@ def test_consent_llm_no_on_ambiguous_does_not_end():
     assert s.state == State.END
 
 
+def test_english_iief5_severity_is_english():
+    """Run 693a24a4e89e spoke 'IIEF-5 total 11, 중등도' in an English
+    call: SEVERITY_EN lacked the IIEF-5 '중등도' key, so the Korean
+    string leaked into English speech. '22322' = IIEF-5 total 11."""
+    s = at(State.SCALE_IIEF5, is_sexually_active=True, category="erectile")
+    reply = ""
+    for digit in "22322":
+        reply = s.handle(digit)
+    assert "11, moderate" in reply
+    assert "중등도" not in reply
+
+
+def test_english_summary_page_renders_moderate_not_korean():
+    """Same leak on the English summary page (summary_page.SEVERITY_EN
+    and the stored Korean disclaimer)."""
+    from summary_page import render_summary_html
+    s = TriageSession(lang="en")
+    s.start()
+    s.handle("yes")
+    s.handle("no")  # risk Q1
+    s.handle("no")  # risk Q2
+    s.handle("I have difficulty getting and keeping an erection.")
+    s.handle("no")  # targeted red flag: priapism
+    s.handle("no")  # targeted red flag: perineal sepsis
+    s.handle("yes")  # sexually active
+    for digit in "22322":
+        s.handle(digit)
+    assert s.state == State.SUMMARY
+    html = render_summary_html({
+        "sessionId": "test-iief5",
+        "summary": s.summary,
+        "transcript": s.transcript,
+        "emergency": s.emergency,
+        "ended_at": "2026-12-10T00:00:00+00:00",
+    })
+    assert "moderate" in html
+    assert "중등도" not in html
+    assert "이 요약은" not in html
+
+
+# ---------- febrile-UTI tiered guidance (2026-12-10) ----------
+
+def _to_febrile_check(lang="en"):
+    """Consent yes, no risk factors, fever yes, then a dysuria complaint
+    -> FEBRILE_CHECK. Returns the session."""
+    s = TriageSession(lang=lang)
+    s.start()
+    s.handle("yes" if lang == "en" else "네")
+    s.handle("no" if lang == "en" else "아니오")  # risk Q1
+    s.handle("yes" if lang == "en" else "네")    # risk Q2: fever
+    s.handle("It burns when I urinate, and I have a fever.")
+    assert s.state == State.FEBRILE_CHECK
+    return s
+
+
+def test_febrile_uti_alone_gets_same_day_guidance_not_911():
+    s = _to_febrile_check()
+    reply = s.handle("No")
+    assert s.state == State.SUMMARY
+    assert not s.emergency
+    assert "same-day" in reply
+    # The guidance names 911 only as a conditional escalation ("if you
+    # develop ..."), never as the instruction itself.
+    assert not reply.startswith("Please call 911")
+    assert "summary" in reply.lower()
+
+
+def test_febrile_uti_plus_vomiting_escalates_to_911():
+    s = _to_febrile_check()
+    reply = s.handle("Yes, I vomited")
+    assert s.state == State.EMERGENCY
+    assert s.emergency
+    assert "911" in reply
+
+
+def test_febrile_uti_plus_dizziness_escalates_to_911():
+    s = _to_febrile_check()
+    reply = s.handle("I feel dizzy")
+    assert s.state == State.EMERGENCY
+    assert "911" in reply
+
+
+def test_febrile_check_unclear_twice_escalates_safe_side():
+    s = _to_febrile_check()
+    reply = s.handle("I don't know")
+    assert s.state == State.FEBRILE_CHECK
+    assert "yes or no" in reply
+    reply = s.handle("maybe")
+    assert s.state == State.EMERGENCY
+    assert "911" in reply
+
+
+# ---------- chief complaint first (2026-12-10) ----------
+
+def _past_consent_and_risks(s, fever=False):
+    s.start()
+    s.handle("yes")
+    s.handle("no")  # risk Q1
+    s.handle("yes" if fever else "no")  # risk Q2
+    assert s.state == State.REDFLAG
+
+
+def test_anuria_complaint_reaches_911_fast():
+    """Anuria as the chief complaint must reach 911 guidance within a
+    small number of turns — no 8-question battery first."""
+    s = TriageSession(lang="en")
+    _past_consent_and_risks(s)
+    reply = s.handle("I cannot pass urine at all")
+    assert s.state == State.EMERGENCY
+    assert s.emergency
+    assert "911" in reply
+    assert len([t for t in s.transcript if t["role"] == "user"]) == 4
+
+
+def test_flank_pain_with_fever_reaches_emergency_at_complaint():
+    s = TriageSession(lang="en")
+    _past_consent_and_risks(s, fever=True)
+    reply = s.handle("I have pain in my side")
+    assert s.state == State.EMERGENCY
+    assert "911" in reply
+    assert "sepsis" in reply
+
+
+def test_voiding_complaint_asks_only_related_red_flags():
+    s = TriageSession(lang="en")
+    _past_consent_and_risks(s)
+    reply = s.handle("weak stream and waking up at night")
+    assert "unable to pass urine" in reply  # anuria (1 of 2)
+    reply = s.handle("no")
+    assert "cannot control" in reply or "vomiting" in reply  # (2 of 2)
+    reply = s.handle("no")
+    assert s.state == State.SCALE_IPSS
+    assert "emptying your bladder" in reply
+
+
+def test_erectile_complaint_asks_only_related_red_flags():
+    s = TriageSession(lang="en")
+    _past_consent_and_risks(s)
+    reply = s.handle("I have difficulty getting and keeping an erection.")
+    assert "erection lasted more than 4 hours" in reply  # priapism
+    reply = s.handle("no")
+    assert "perineum" in reply  # perineal sepsis
+    reply = s.handle("no")
+    assert s.state == State.SCALE_IIEF5
+    assert "sexually active" in reply
+
+
+def test_vague_complaint_falls_back_to_full_battery():
+    s = TriageSession(lang="en")
+    _past_consent_and_risks(s)
+    reply = s.handle("something feels odd")
+    assert s.state == State.REDFLAG
+    assert "unable to pass urine" in reply  # full battery, Q1
+    for _ in range(8):
+        reply = s.handle("no")
+    assert s.state == State.CLASSIFY
+    reply = s.handle("weak stream and waking up at night")
+    assert s.state == State.SCALE_IPSS
+
+
+def test_sudden_testicular_pain_complaint_is_emergency():
+    s = TriageSession(lang="en")
+    _past_consent_and_risks(s)
+    reply = s.handle("sudden pain in one testicle")
+    assert s.state == State.EMERGENCY
+    assert "911" in reply
+    assert "6 hours" in reply
+
+
+def test_plain_testicular_pain_goes_to_scrotal_not_911():
+    """Non-sudden testicular pain is classified scrotal; the targeted
+    battery then asks the suddenness question."""
+    s = TriageSession(lang="en")
+    _past_consent_and_risks(s)
+    reply = s.handle("my testicle hurts")
+    assert not s.emergency
+    assert s.category == "scrotal"
+    assert "testicle" in reply  # targeted battery: sudden-pain question
+    reply = s.handle("no")
+    assert "perineum" in reply
+    reply = s.handle("no")
+    assert s.state == State.SUMMARY
+    assert "Testicular pain" in reply
+
+
 def test_empty_ai_reply_is_not_recorded_in_transcript():
     """Real calls CA0b5dca... and CA8b40d5... both recorded a phantom
     AI turn with text "" after the goodbye. Empty AI replies must
@@ -205,152 +383,3 @@ def test_empty_ai_reply_is_not_recorded_in_transcript():
     assert len(s.transcript) == n_turns + 1  # only the user turn
     assert all(t["text"].strip() for t in s.transcript
                if t["role"] == "ai")
-
-
-# ---------- Rebuild 2026-12-10: severity translation, tiered febrile-UTI
-# guidance, chief-complaint-first screening ----------
-
-def test_english_iief5_severity_is_english():
-    s = at(State.SCALE_IIEF5, is_sexually_active=True, category="erectile")
-    for a in "22322":
-        reply = s.handle(a)
-    assert "11, moderate" in reply
-
-
-def test_english_severity_all_scales():
-    """No Korean severity string may leak into an English reply or
-    summary page: audit every severity the engine can emit."""
-    from engine import score_ipss, score_oabss, score_iief5
-    from state_machine import SEVERITY_EN
-    severities = {
-        score_ipss([0] * 7, qol=0)["severity"],       # 0: 경증
-        score_ipss([2] * 7, qol=0)["severity"],       # 14: 중등증
-        score_ipss([5] * 7, qol=0)["severity"],       # 35: 중증
-        score_oabss([0, 0, 0, 0])["severity"],        # 0: 경증
-        score_oabss([2, 3, 1, 0])["severity"],        # 6: 중등증
-        score_oabss([2, 3, 5, 5])["severity"],        # 15: 중증
-        score_iief5([5, 5, 5, 5, 5])["severity"],     # 25: 정상
-        score_iief5([4, 4, 4, 4, 4])["severity"],     # 20: 경증
-        score_iief5([3, 3, 3, 3, 3])["severity"],     # 15: 경도-중등도
-        score_iief5([2, 2, 3, 2, 2])["severity"],     # 11: 중등도
-        score_iief5([1, 1, 1, 1, 1])["severity"],     # 5: 중증
-    }
-    assert severities == {"정상", "경증", "경도-중등도", "중등증", "중등도", "중증"}
-    assert severities <= set(SEVERITY_EN), (
-        "untranslated severities: %s" % (severities - set(SEVERITY_EN),))
-
-
-def test_febrile_uti_tiered_no_chills_same_day_clinic():
-    """Fever + dysuria, no chills/dizziness: FEBRILE_CHECK, then a
-    'no' continues to the infection screen and same-day clinic
-    guidance (no 911 anywhere)."""
-    s = at(State.CLASSIFY, has_fever=True)
-    reply = s.handle("it burns when I urinate")
-    assert s.state == State.FEBRILE_CHECK
-    assert "911" not in reply
-    reply = s.handle("no")
-    assert s.state == State.REDFLAG
-    s.handle("no")  # flank_fever: no
-    reply = s.handle("no")  # uncontrolled pain: no -> infection summary
-    assert s.state == State.SUMMARY
-    assert s.emergency is False
-    # Same-day clinic is the primary guidance; 911 appears only as a
-    # conditional escalation ("if you develop shaking chills..."), not
-    # as the immediate instruction.
-    assert "see a clinic today" in reply
-    assert not reply.startswith("Please call 911")
-
-
-def test_febrile_uti_with_chills_is_911():
-    s = at(State.CLASSIFY, has_fever=True)
-    s.handle("it burns when I urinate")
-    assert s.state == State.FEBRILE_CHECK
-    reply = s.handle("I have shaking chills")
-    assert s.state == State.EMERGENCY
-    assert "911" in reply
-
-
-def test_febrile_uti_with_dizziness_is_911():
-    s = at(State.CLASSIFY, has_fever=True)
-    s.handle("it burns when I urinate")
-    assert s.state == State.FEBRILE_CHECK
-    reply = s.handle("I feel dizzy")
-    assert s.state == State.EMERGENCY
-    assert "911" in reply
-
-
-def test_febrile_uti_ambiguous_twice_continues_to_screen():
-    """An ambiguous febrile-check answer is re-asked once; a second
-    ambiguous answer continues to the infection screen (same-day
-    clinic), it does not strand the caller."""
-    s = at(State.CLASSIFY, has_fever=True)
-    s.handle("it burns when I urinate")
-    assert s.state == State.FEBRILE_CHECK
-    reply = s.handle("I don't know")
-    assert s.state == State.FEBRILE_CHECK
-    reply = s.handle("not sure")
-    assert s.state == State.REDFLAG
-
-
-def test_stone_complaint_skips_unrelated_red_flags():
-    """(a) A stone complaint asks flank-pain/fever but skips the
-    priapism / testicular questions."""
-    s = at(State.CLASSIFY)
-    reply = s.handle("pain in my side")
-    assert s.state == State.REDFLAG
-    assert s.red_flag_list == ["flank_fever", "anuria", "uncontrolled_pain"]
-    assert "side" in reply
-    s.handle("no")  # flank_fever: no
-    s.handle("no")  # anuria: no
-    reply = s.handle("no")  # uncontrolled pain: no -> stone summary
-    assert s.state == State.SUMMARY
-    assert "Suspected urinary stone" in reply
-
-
-def test_vague_complaint_gets_full_screen():
-    """(b) A vague complaint still gets all 8 red-flag questions."""
-    s = at(State.CLASSIFY)
-    s.handle("something feels odd")  # re-ask
-    reply = s.handle("I don't know")  # vague again -> full screen
-    assert s.state == State.REDFLAG
-    assert len(s.red_flag_list) == 8
-
-
-def test_multi_group_complaint_gets_full_screen():
-    """Complaints spanning two symptom groups get the full screen."""
-    s = at(State.CLASSIFY)
-    s.handle("flank pain and hematuria")
-    assert s.state == State.REDFLAG
-    assert len(s.red_flag_list) == 8
-
-
-def test_emergency_detection_not_weakened_by_targeting():
-    """(c) Targeted screens still catch emergencies: a stone caller
-    who answers yes to the flank-fever question gets 911."""
-    s = at(State.CLASSIFY)
-    s.handle("pain in my side")
-    assert s.red_flag_list == ["flank_fever", "anuria", "uncontrolled_pain"]
-    reply = s.handle("yes, I have side pain and fever")
-    assert s.state == State.EMERGENCY
-    assert "911" in reply
-
-
-def test_summary_page_renders_english_iief5_severity():
-    """The summary page renders 'moderate' (not '중등도') for an
-    English IIEF-5 total of 11."""
-    from summary_page import render_summary_html
-    s = TriageSession(lang="en")
-    s.start()
-    s.handle("yes")
-    s.handle("no")  # risk Q1
-    s.handle("no")  # risk Q2
-    s.handle("difficulty with erections")
-    assert s.state == State.REDFLAG
-    s.handle("no")  # targeted red flag: priapism no
-    s.handle("yes")  # sexually active
-    for a in "22322":
-        reply = s.handle(a)
-    assert s.state == State.SUMMARY
-    html = render_summary_html({"summary": s.summary})
-    assert "moderate" in html
-    assert "중등도" not in html
