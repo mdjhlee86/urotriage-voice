@@ -12,7 +12,7 @@ client = TestClient(app)
 
 DEMO_BANNER = ("Live text demo of the same agent that answers phone calls"
                " — try the emergency path or the IPSS path")
-CALL_DETAIL = "Outbound calls are not live yet"
+CALL_DETAIL = "Outbound calls are currently disabled"
 
 
 def _new_session():
@@ -70,8 +70,7 @@ def test_chat_missing_message():
 def test_chat_emergency_anuria():
     session_id = _new_session()
     data = _drive(session_id,
-                  ["yes", "no", "no", "yes, I cannot urinate at all",
-                   "yes, I cannot urinate at all"])
+                  ["yes", "no", "no", "yes, I cannot urinate at all"])
     assert "911" in data["reply"]
     assert data["done"] is False
     assert data["state"] == "EMERGENCY"
@@ -88,9 +87,8 @@ def test_chat_emergency_anuria():
 
 def test_chat_ipss_total():
     session_id = _new_session()
-    turns = (["yes", "no", "no"]
+    turns = (["yes", "no", "no"] + ["no"] * 8
              + ["weak stream and waking up at night",
-                "no", "no",  # targeted red flags: anuria, uncontrolled pain
                 "3", "2", "1", "4", "3", "2", "2", "4"])
     data = _drive(session_id, turns)
     assert "17" in data["reply"]
@@ -116,7 +114,7 @@ def test_trigger_banner_honest():
     response = client.get("/trigger")
     assert response.status_code == 200
     assert CALL_DETAIL in response.text
-    assert "compliance profile with government ID" in response.text
+    assert "+1 (877) 588-7785" in response.text
     assert "https://urotriage.nasforth.shop/demo" in response.text
     assert "stage 4" not in response.text
 
@@ -129,9 +127,9 @@ def test_api_call_pending_copy():
     assert response.status_code == 202
     data = response.json()
     assert data["status"] == "pending"
-    assert data["reason"] == "number_not_purchased"
+    assert data["reason"] == "calls_disabled"
     assert CALL_DETAIL in data["detail"]
-    assert "compliance profile with government ID" in data["detail"]
+    assert "+1 (877) 588-7785" in data["detail"]
     assert "/demo" in data["detail"]
     assert "stage 4" not in data["detail"]
     assert os.path.exists(requests_file)
@@ -143,9 +141,8 @@ def test_sms_pending_copy():
     # Drive a real chat session to completion to get a genuine token;
     # never fabricate or overwrite the live token index.
     session_id = _new_session()
-    turns = (["yes", "no", "no"]
+    turns = (["yes", "no", "no"] + ["no"] * 8
              + ["weak stream and waking up at night",
-                "no", "no",  # targeted red flags: anuria, uncontrolled pain
                 "3", "2", "1", "4", "3", "2", "2", "4", "yes"])
     data = _drive(session_id, turns)
     assert data["done"] is True
