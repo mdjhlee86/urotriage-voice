@@ -150,11 +150,56 @@ def test_watchdog_cancel_resets_reask_budget():
     asyncio.run(main())
 
 
+def test_estimate_speech_seconds_covers_summary():
+    """The spoken summary (~52 words) must estimate longer than the
+    22 s watchdog window, so the watchdog can no longer fire
+    mid-summary; a short question must estimate well under it."""
+    summary = ("Let me summarize. Your category is Voiding dysfunction. "
+               "IPSS total 4, mild, voiding subscore 2, storage subscore 2. "
+               "Quality of life score is 1. This summary is for organizing "
+               "information before your visit and does not replace a "
+               "diagnosis. Shall I make a summary sheet from this? "
+               "Please answer yes or no.")
+    assert server._estimate_speech_seconds(summary) > server.NO_RESPONSE_TIMEOUT_S
+    assert server._estimate_speech_seconds(
+        "Are you unable to pass urine at all?") < 5.0
+
+
+def test_watchdog_grace_delays_window():
+    """arm(utterance_s=...) delays the window by the speech time: the
+    timer measures silence AFTER the agent stops speaking."""
+    calls = []
+
+    async def _on_reask():
+        calls.append("reask")
+
+    async def _on_give_up():
+        calls.append("give_up")
+
+    async def main():
+        wd = NoResponseWatchdog(0.05, lambda: True, _on_reask, _on_give_up)
+        await wd.arm(utterance_s=0.3)  # window is 0.05 + 0.3 = 0.35 s
+        await asyncio.sleep(0.15)
+        assert calls == []  # grace not yet elapsed
+        await asyncio.sleep(0.3)
+        assert calls == ["reask"]  # fired at ~0.35 s
+        await asyncio.sleep(0.45)  # second window keeps the grace
+        assert calls == ["reask", "give_up"]
+        wd.cancel()
+
+    asyncio.run(main())
+
+
 def test_watchdog_reasks_then_ends_politely_over_ws(monkeypatch):
     """No prompt at all: the greeting is re-asked once, then the call
     ends with clinic guidance. Receives run in a thread so a missing
     message fails the test instead of hanging it."""
     monkeypatch.setattr(server, "NO_RESPONSE_TIMEOUT_S", 0.25)
+    # The greeting's speech estimate (~13 s) would swamp the 0.25 s
+    # timeout under test: stub the estimator so this test still
+    # exercises the re-ask/give-up sequence, not the grace.
+    monkeypatch.setattr(server, "_estimate_speech_seconds",
+                        lambda text: 0.0)
     messages = []
     errors = []
 
