@@ -28,7 +28,7 @@ try:
     from engine import (
         RED_FLAGS, EMERGENCY_REASONS, EMERGENCY_REASONS_EN, IPSS_ITEMS,
         OABSS_MAX, STONE_OPTIONS, STONE_OPTIONS_EN, HIGH_RISK,
-        classify, recommended_scales, score_ipss, score_oabss, score_iief5,
+        classify, urgent_flag, recommended_scales, score_ipss, score_oabss, score_iief5,
         build_summary, CATEGORIES,
     )
     import llm
@@ -37,7 +37,7 @@ except ImportError:  # `python3 src/state_machine.py` from the repo root
     from engine import (
         RED_FLAGS, EMERGENCY_REASONS, EMERGENCY_REASONS_EN, IPSS_ITEMS,
         OABSS_MAX, STONE_OPTIONS, STONE_OPTIONS_EN, HIGH_RISK,
-        classify, recommended_scales, score_ipss, score_oabss, score_iief5,
+        classify, urgent_flag, recommended_scales, score_ipss, score_oabss, score_iief5,
         build_summary, CATEGORIES,
     )
     import llm
@@ -109,10 +109,10 @@ def _flag_affirmed(flag_id: str, text: str) -> bool:
 DETERIORATION_KEYWORDS = (
     "119", "응급", "전혀 안 나와", "소변이 안 나와", "아파 죽겠",
     "피가", "혈뇨", "토했", "구토", "숨이", "의식", "쓰러졌",
-    "갑자기 심해", "갑자기 아파", "너무 아파", "너무 아프",
+    "갑자기 심해", "갑자기 아파", "sudden pain", "너무 아파", "너무 아프",
     "emergency", "can't urinate", "cannot urinate", "bleeding",
     "blood in urine", "vomit", "vomiting", "can't breathe",
-    "passed out", "collapsed", "unconscious", "sudden",
+    "passed out", "collapsed", "unconscious",
     "too much pain", "severe pain",
 )
 
@@ -171,8 +171,8 @@ QOL_QUESTION = "지금 증상 때문에 느끼는 불편함을 0부터 6까지 �
 OABSS_QUESTIONS = [
     ("낮에 소변을 몇 번 보십니까? 0은 7번 이하, 1은 8번에서 14번, 2는 15번 이상입니다.", 2),
     ("밤에 소변 때문에 몇 번 일어나십니까? 0은 0번, 1은 1번, 2는 2번, 3은 3번 이상입니다.", 3),
-    ("갑자기 소변이 마려워 참기 힘든 적이 얼마나 자주 있습니까? 0 전혀 없음부터 5 거의 항상까지 숫자로 답해 주세요.", 5),
-    ("참지 못하고 소변이 새는 적이 얼마나 자주 있습니까? 0 전혀 없음부터 5 거의 항상까지 숫자로 답해 주세요.", 5),
+    ("갑자기 소변이 마려워 참기 힘든 적이 얼마나 자주 있습니까? 0 전혀 없음, 1 일주일에 한 번 미만, 2 일주일에 한 번 이상, 3 하루 한 번 정도, 4 하루 2에서 4번, 5 하루 5번 이상 중 번호로 답해 주세요.", 5),
+    ("참지 못하고 소변이 새는 적이 얼마나 자주 있습니까? 0 전혀 없음, 1 일주일에 한 번 미만, 2 일주일에 한 번 이상, 3 하루 한 번 정도, 4 하루 2에서 4번, 5 하루 5번 이상 중 번호로 답해 주세요.", 5),
 ]
 
 IIEF5_QUESTIONS = [
@@ -222,8 +222,8 @@ STRINGS = {
         "oabss_qs": [
             "How many times do you typically urinate from waking in the morning to sleeping at night? 0 is 7 or fewer, 1 is 8 to 14, 2 is 15 or more.",
             "How many times do you typically wake up to urinate from sleeping at night to waking in the morning? 0 is none, 1 is once, 2 is twice, 3 is three or more times.",
-            "How often do you have a sudden desire to urinate, which is difficult to defer? 0 not at all to 5 almost always.",
-            "How often do you leak urine because you cannot defer the sudden desire to urinate? 0 not at all to 5 almost always.",
+            "How often do you have a sudden desire to urinate, which is difficult to defer? 0 not at all, 1 less than once a week, 2 once a week or more, 3 about once a day, 4 two to four times a day, 5 five times a day or more. Say the option number.",
+            "How often do you leak urine because you cannot defer the sudden desire to urinate? 0 not at all, 1 less than once a week, 2 once a week or more, 3 about once a day, 4 two to four times a day, 5 five times a day or more. Say the option number.",
         ],
         "iief5_qs": [
             "How do you rate your confidence that you could get and keep an erection? 1 very low to 5 very high.",
@@ -241,6 +241,8 @@ STRINGS = {
             "voiding": "Voiding dysfunction", "stone": "Suspected urinary stone",
             "infection": "Suspected urinary infection",
             "erectile": "Erectile problem", "other": "Other",
+            "hematuria": "Blood in urine (needs work-up)",
+            "scrotal": "Testicular pain",
         },
         "summary_ipss": "IPSS total {total}, {severity}, voiding subscore {v}, storage subscore {s}.",
         "summary_qol": "Quality of life score is {qol}.",
@@ -252,6 +254,8 @@ STRINGS = {
         "restart": "I see. Please tell me your most bothersome symptom again.",
         "summary_confirm_reask": "Please answer yes or no. Shall I make a summary sheet from this?",
         "infection_info": "Please drink enough water, and do not delay care if you have symptoms. If you develop a fever or the pain gets severe, go to the emergency room right away.",
+        "hematuria_info": "Blood in the urine needs a urology check even if it is painless or stops, to rule out causes including tumors. Please book a visit soon.",
+        "scrotal_info": "Testicular pain should be examined today. If it started suddenly or is severe, go to the emergency room now.",
         "other_category_info": "I have organized your symptoms. You need guidance for a clinic visit.",
         "switch_to_ko": "한국어로 바꾸겠습니다. ",
         "switch_to_en": "I'll switch to English. ",
@@ -287,6 +291,8 @@ STRINGS = {
         "restart": "알겠습니다. 가장 불편한 증상을 다시 말씀해 주시겠어요?",
         "summary_confirm_reask": "예 또는 아니오로 답해 주세요. 이 내용으로 요약지를 만들까요?",
         "infection_info": "물을 충분히 마시고, 증상이 있다면 진료를 미루지 마세요. 열이 나거나 통증이 심해지면 바로 응급실로 가야 합니다.",
+        "hematuria_info": "혈뇨는 통증이 없거나 저절로 멈춰도 종양을 포함한 원인 확인이 필요합니다. 빠른 시일 안에 비뇨의학과 진료를 받으세요.",
+        "scrotal_info": "고환 통증은 오늘 안에 진찰을 받아야 합니다. 갑자기 시작했거나 심하면 지금 응급실로 가세요.",
         "other_category_info": "증상을 정리했습니다. 진료 안내가 필요합니다.",
         "switch_to_ko": "한국어로 바꾸겠습니다. ",
         "switch_to_en": "I'll switch to English. ",
@@ -294,6 +300,19 @@ STRINGS = {
         "stone_info_prefix": "결석 크기와 위치는 검사로 확인해야 하며, 크기에 따라 선택이 달라집니다.",
     },
 }
+
+
+def _oabss_text(idx: int, text: str) -> str:
+    """Do not read a spoken frequency ("3 times a day") as an option number."""
+    if not re.search(r"times?\b|\bweek|\bday\b|번|회|주일|하루", text.lower()):
+        return text
+    m = re.search(r"\d+", text)
+    if idx == 0 and m:   # daytime count -> option
+        n = int(m.group(0))
+        return str(0 if n <= 7 else 1 if n <= 14 else 2)
+    if idx == 1 and m:   # night count -> option
+        return str(min(int(m.group(0)), 3))
+    return ""            # items 3-4: re-ask for the option number
 
 
 class TriageSession:
@@ -323,6 +342,7 @@ class TriageSession:
         self.category = "other"
         self.scale_results = []
         self._needs_oabss = False
+        self._classify_reasked = False
         self._reasked = False            # scale re-ask flag (one re-ask max)
         self.llm_client = llm.LLMClient()
 
@@ -335,7 +355,7 @@ class TriageSession:
 
     def check_deterioration(self, text: str) -> bool:
         """True if the text signals sudden worsening. Caller re-screens."""
-        t = text.lower()
+        t = llm.affirmed_clauses(text)
         return any(k in t for k in DETERIORATION_KEYWORDS)
 
     def _emergency_reply(self, flag_id: str) -> str:
@@ -385,6 +405,18 @@ class TriageSession:
         self._log_interaction("ai", prompt)
         return prompt
 
+    def expects_yes_no(self) -> bool:
+        if self.state in (State.START, State.RISKS, State.REDFLAG, State.SUMMARY):
+            return True
+        return self.state == State.SCALE_IIEF5 and self.is_sexually_active is None
+
+    def handle_dtmf(self, digit: str) -> str:
+        """1/2 mean yes/no only on yes/no questions."""
+        if self.expects_yes_no() and digit in ("1", "2"):
+            words = {"en": ("yes", "no"), "ko": ("네", "아니오")}[self.lang]
+            return self.handle(words[int(digit) - 1])
+        return self.handle(digit)
+
     def handle(self, text: str) -> str:
         self._log_interaction("user", text)
         # Language switch comes first: it must never be consumed as an
@@ -400,7 +432,13 @@ class TriageSession:
         # utterance itself is the answer being screened (REDFLAG) or where
         # no screening applies (START / EMERGENCY / END).
         if self.state not in (State.START, State.REDFLAG, State.EMERGENCY, State.END):
-            if self.check_deterioration(text):
+            # Hematuria as the chief complaint was already screened for
+            # clots, so let CLASSIFY handle it.
+            probe = text
+            if self.state == State.CLASSIFY:
+                probe = re.sub(r"혈뇨|피가|blood in urine|bleeding", "", text,
+                               flags=re.IGNORECASE)
+            if self.check_deterioration(probe):
                 self.state = State.REDFLAG
                 self.red_flag_idx = 0
                 self._redflag_reasked = False
@@ -501,24 +539,29 @@ class TriageSession:
         self.state = State.CLASSIFY
         return self._s("classify_prompt")
 
+    def _redflag_answer(self, flag_id: str, text: str):
+        """True / False / None. A described symptom beats a "no" word."""
+        if _flag_affirmed(flag_id, llm.affirmed_clauses(text)):
+            return True
+        if llm.is_unsure(text):
+            return None
+        if llm.is_pure_no(text):
+            return False
+        yes_no = self.llm_client.query(text, "긍정/부정 답변").get("yes_no")
+        # A "no" buried in a longer sentence is not trusted.
+        return True if yes_no is True else None
+
     def _handle_redflag(self, text: str) -> str:
         flag_id = RED_FLAGS[self.red_flag_idx][0]
-        yes_no = self.llm_client.query(text, "긍정/부정 답변").get("yes_no")
-        if yes_no is False:
-            affirmed = False
-        elif yes_no is True:
-            affirmed = True
-        else:
-            affirmed = _flag_affirmed(flag_id, text)
-        if affirmed:
-            self.emergency = True
-            self.state = State.EMERGENCY
-            return self._emergency_reply(flag_id)
-        if yes_no is None and not self._redflag_reasked:
-            # Ambiguous: ask once more, do not advance.
+        answer = self._redflag_answer(flag_id, text)
+        if answer is None and not self._redflag_reasked:
             self._redflag_reasked = True
             return (self._s("red_flag_qs")[self.red_flag_idx]
                     + self._s("red_flag_q_suffix"))
+        if answer is not False:  # yes, or still unclear: safe side
+            self.emergency = True
+            self.state = State.EMERGENCY
+            return self._emergency_reply(flag_id)
         self._redflag_reasked = False
         self.red_flag_idx += 1
         return self._ask_redflag()
@@ -526,7 +569,15 @@ class TriageSession:
     # ---------- CLASSIFY ----------
     def _handle_classify(self, text: str) -> str:
         self.main_symptom = text
-        symptoms = llm.map_symptoms(text)
+        symptoms = llm.extract_symptoms(self.llm_client, text)
+        flag = urgent_flag(symptoms, self.has_fever)
+        if flag:
+            self.emergency = True
+            self.state = State.EMERGENCY
+            return self._emergency_reply(flag)
+        if not symptoms and not self._classify_reasked:
+            self._classify_reasked = True
+            return self._s("restart")
         self.category = classify(symptoms)
         recommended = recommended_scales(self.category, symptoms)
         if self.category == "voiding":
@@ -550,7 +601,9 @@ class TriageSession:
             return info + "\n" + self._summary_text()
         self.state = State.SUMMARY
         self._build_summary()
-        return (self._s("other_category_info") + "\n"
+        return (self._s({"hematuria": "hematuria_info",
+                         "scrotal": "scrotal_info"}.get(
+                             self.category, "other_category_info")) + "\n"
                 + self._summary_text())
 
     # ---------- scale helpers ----------
@@ -601,7 +654,8 @@ class TriageSession:
     def _handle_scale_oabss(self, text: str) -> str:
         if self.oabss_idx < len(OABSS_QUESTIONS):
             _, hi = OABSS_QUESTIONS[self.oabss_idx]
-            value, reask = self._record_number(text, 0, hi)
+            value, reask = self._record_number(
+                _oabss_text(self.oabss_idx, text), 0, hi)
             if reask is not None:
                 return reask + " " + self._s("oabss_qs")[self.oabss_idx]
             self.oabss_answers[self.oabss_idx] = value
