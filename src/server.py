@@ -11,6 +11,7 @@ Twilio Conversation Relay protocol (subset used in stage 1):
 Run from src/:  python3 -m uvicorn server:app --host 0.0.0.0 --port 8766
 Run from repo root: python3 src/server.py
 """
+import asyncio
 import os
 import sys
 import json
@@ -60,8 +61,12 @@ def save_session_summary(session_id: str, session: TriageSession) -> str:
     }
     
     summary_file_path = os.path.join(SESSIONS_DIR, f"{session_id}.json")
-    with open(summary_file_path, "w", encoding="utf-8") as f:
+    # Atomic write: readers (E2E close(), summary page) must never see a
+    # half-written file. Write to a temp file in the same dir, then rename.
+    tmp_path = summary_file_path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(session_data, f, ensure_ascii=False, indent=2)
+    os.replace(tmp_path, summary_file_path)
 
     try:
         with open(TOKENS_FILE, "r+", encoding="utf-8") as f:
@@ -135,7 +140,7 @@ async def websocket_endpoint(websocket: WebSocket):
                 if session_id and session_id in active_sessions:
                     session = active_sessions[session_id]
                     prompt_text = data.get("voicePrompt") or data.get("text") or ""
-                    reply = session.handle(prompt_text)
+                    reply = await asyncio.to_thread(session.handle, prompt_text)
                     await _send_reply(websocket, reply)
 
             elif msg_type == "interrupt":
@@ -146,13 +151,7 @@ async def websocket_endpoint(websocket: WebSocket):
                 if session_id and session_id in active_sessions:
                     session = active_sessions[session_id]
                     digit = str(data.get("digit", ""))
-                    # Convention: 1 = yes, 2 = no; other digits are numbers.
-                    if digit == "1":
-                        reply = session.handle("네")
-                    elif digit == "2":
-                        reply = session.handle("아니오")
-                    else:
-                        reply = session.handle(digit)
+                    reply = await asyncio.to_thread(session.handle_dtmf, digit)
                     await _send_reply(websocket, reply)
 
             elif msg_type == "disconnect":
