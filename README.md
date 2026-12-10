@@ -8,9 +8,9 @@ Built for the **Twilio Voice AI** track on Devpost. One call: emergency screenin
 
 ## What it does
 
-1. **Emergency screening first.** Red flags — acute urinary retention, obstructed infected stone, testicular torsion, priapism over 4 hours, Fournier's gangrene — trigger an immediate 911 (English) / 119 (Korean) emergency instruction and stop triage.
+1. **Emergency screening first.** Red flags — acute urinary retention, obstructed infected stone, testicular torsion, priapism over 4 hours, Fournier's gangrene — trigger an immediate 119 / emergency-room instruction and stop triage.
 2. **Condition classification.** Non-emergency callers are classified into voiding dysfunction, urinary stone, urinary tract infection, or erectile dysfunction.
-3. **Validated scales, filled in by conversation.** IPSS (0–35), OABSS (0–15), and IIEF-5 (5–25), using the validated wording in English on the live call path (Korean text prompts are available in the browser demo; live-call Korean STT/TTS switching is not yet verified). Scoring is done by **deterministic code only** — the LLM never computes a score.
+3. **Validated scales, filled in by conversation.** IPSS (0–35), OABSS (0–15), and IIEF-5 (5–25), using the validated wording in English or Korean. Scoring is done by **deterministic code only** — the LLM never computes a score.
 4. **Stone treatment options.** For suspected stones, it explains natural passage, medical expulsive therapy, ESWL, URS, and PCNL with pros and cons (EAU-based).
 5. **A printable summary.** When the call ends, a one-page summary (classification, scale totals and sub-scores, severity, key answers, recommended path, unanswered items) is available at a per-session random token URL, printable for the clinic. An SMS link can be requested.
 
@@ -18,7 +18,7 @@ Built for the **Twilio Voice AI** track on Devpost. One call: emergency screenin
 
 - **Deterministic safety layer.** Emergency screening, branching, and all scale scoring live in `src/engine.py` — plain code with unit tests. The LLM only maps natural language to answers and drafts response sentences. It cannot relax a rule or change a score.
 - **One re-ask, then "unanswered".** Ambiguous answers are asked once more, then recorded as unanswered — never guessed.
-- **English live-call path.** The live phone path is English-only for now; Korean STT/TTS switching is not yet verified, so bilingual calling is not claimed. Korean text prompts exist in the browser demo.
+- **Bilingual.** English by default; "switch to Korean" / "한국어로 바꿔줘" (and back) at any time, without losing state or recorded answers.
 - **Data flow.** When the LLM is enabled, caller utterances are sent to the DeepSeek API for natural-language understanding only — the LLM never scores or decides emergencies. Rules-only mode works without any LLM and sends nothing out. Emergency screening, branching, and all scale scoring are deterministic code and never leave the server. Sessions are stored as local JSON; summary pages are token-gated and HTML-escaped.
 
 ## Architecture
@@ -31,7 +31,7 @@ Phone call (US number)
       └─ LLM layer: natural-language understanding, response wording (llm.py)
   → Summary web page (printable, token-gated)
   → Browser text demo — try the live agent without a phone: `GET /demo` + `POST /api/chat`
-  → Call trigger page ("Call me" requests are recorded as pending until a Twilio number is provisioned)
+  → Call trigger page — request a live test call from +1 (877) 588-7785: https://urotriage.nasforth.shop/trigger
 ```
 
 | File | Role |
@@ -42,7 +42,7 @@ Phone call (US number)
 | `src/demo_page.py` | Browser text demo page (`GET /demo`, `POST /api/chat`) — same state machine, text-driven |
 | `src/server.py` | FastAPI WebSocket relay + summary web endpoints |
 | `src/summary_page.py` | Printable HTML summary renderer |
-| `src/trigger_page.py` | "Call me" page for test calls (pending until a Twilio number is provisioned) |
+| `src/trigger_page.py` | "Call me" page for live test calls from +1 (877) 588-7785 |
 | `src/twilio_config.py` | Twilio settings, read from environment only |
 | `tests/` | Unit, integration, and end-to-end tests (41 tests) |
 
@@ -85,7 +85,7 @@ Never commit the key. It is loaded from the environment file, never from the rep
 python3 -m pytest tests/ -q
 ```
 
-- 79 tests: engine (8), state machine (9), bilingual (9), summary web (2), trigger (4), chat demo (9), safety regression (38)
+- 144 tests: engine (8), state machine (9), bilingual (9), summary web (2), trigger (4), chat demo (9), safety regression (62), QA caller (18), relay watchdog (9), QA re-ask (8), relay speech (6)
 - End-to-end: `tests/e2e_test.py` drives 10 live WebSocket scenarios (3 emergency, 2 IPSS, 1 OABSS, 1 IIEF-5, 2 stone, 1 infection) against a running server and asserts state transitions, scores, and summary content.
 - Latency: 238 measured turns, mean 0.18 s, max 1.25 s, p95 1.01 s (`tests/e2e_latency.json`).
 
