@@ -70,8 +70,9 @@ def test_chat_missing_message():
 def test_chat_emergency_anuria():
     session_id = _new_session()
     data = _drive(session_id,
-                  ["yes", "no", "no", "yes, I cannot urinate at all"])
-    assert "119" in data["reply"]
+                  ["yes", "no", "no", "yes, I cannot urinate at all",
+                   "yes, I cannot urinate at all"])
+    assert "911" in data["reply"]
     assert data["done"] is False
     assert data["state"] == "EMERGENCY"
     # The following turn ends the session and produces the summary.
@@ -87,8 +88,9 @@ def test_chat_emergency_anuria():
 
 def test_chat_ipss_total():
     session_id = _new_session()
-    turns = (["yes", "no", "no"] + ["no"] * 8
+    turns = (["yes", "no", "no"]
              + ["weak stream and waking up at night",
+                "no", "no",  # targeted red flags: anuria, uncontrolled pain
                 "3", "2", "1", "4", "3", "2", "2", "4"])
     data = _drive(session_id, turns)
     assert "17" in data["reply"]
@@ -141,8 +143,9 @@ def test_sms_pending_copy():
     # Drive a real chat session to completion to get a genuine token;
     # never fabricate or overwrite the live token index.
     session_id = _new_session()
-    turns = (["yes", "no", "no"] + ["no"] * 8
+    turns = (["yes", "no", "no"]
              + ["weak stream and waking up at night",
+                "no", "no",  # targeted red flags: anuria, uncontrolled pain
                 "3", "2", "1", "4", "3", "2", "2", "4", "yes"])
     data = _drive(session_id, turns)
     assert data["done"] is True
