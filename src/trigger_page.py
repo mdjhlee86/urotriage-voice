@@ -8,7 +8,7 @@ def render_trigger_html(calls_enabled: bool, from_number: str | None) -> str:
     if not calls_enabled:
         banner = """
         <div class="banner">
-            <p>Outbound calls are not live yet — no Twilio number is provisioned (Twilio requires a compliance profile with government ID before a number can be purchased). Your request is recorded as pending. You can test the live agent right now in your browser: <a href="https://urotriage.nasforth.shop/demo">https://urotriage.nasforth.shop/demo</a></p>
+            <p>Outbound calls are currently disabled. The agent number +1 (877) 588-7785 is live — you can test the live agent right now in your browser: <a href="https://urotriage.nasforth.shop/demo">https://urotriage.nasforth.shop/demo</a></p>
         </div>
         """
 
