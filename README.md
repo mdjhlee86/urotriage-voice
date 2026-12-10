@@ -8,11 +8,11 @@ Built for the **Twilio Voice AI** track on Devpost. One call: emergency screenin
 
 ## What it does
 
-1. **Emergency screening first.** Red flags — acute urinary retention, obstructed infected stone, testicular torsion, priapism over 4 hours, Fournier's gangrene — trigger an immediate 119 / emergency-room instruction and stop triage.
+1. **Emergency screening first.** Red flags — acute urinary retention, obstructed infected stone, testicular torsion, priapism over 4 hours, Fournier's gangrene — trigger an immediate 911 / emergency-room instruction on English calls (119 in the Korean text prompts) and stop triage.
 2. **Condition classification.** Non-emergency callers are classified into voiding dysfunction, urinary stone, urinary tract infection, or erectile dysfunction.
 3. **Validated scales, filled in by conversation.** IPSS (0–35), OABSS (0–15), and IIEF-5 (5–25), using the validated wording in English or Korean. Scoring is done by **deterministic code only** — the LLM never computes a score.
 4. **Stone treatment options.** For suspected stones, it explains natural passage, medical expulsive therapy, ESWL, URS, and PCNL with pros and cons (EAU-based).
-5. **A printable summary.** When the call ends, a one-page summary (classification, scale totals and sub-scores, severity, key answers, recommended path, unanswered items) is available at a per-session random token URL, printable for the clinic. An SMS link can be requested.
+5. **A printable summary.** When the call ends, a one-page summary (classification, scale totals and sub-scores, severity, key answers, recommended path, unanswered items) is available at a per-session random token URL, printable for the clinic. An SMS link can be requested, but SMS delivery is not yet configured — requests are recorded as pending and no text is sent.
 
 ## Safety design
 
@@ -68,9 +68,9 @@ Never commit the key. It is loaded from the environment file, never from the rep
 - `GET /health` — `{"status":"ok","llm":bool,"sessions":n,"summary_pages":n}`
 - `WS /relay` — Twilio Conversation Relay (setup / prompt / interrupt / dtmf / disconnect)
 - `GET /summary/{token}` — printable summary for one ended call (404 for unknown tokens)
-- `POST /summary/{token}/sms {"phone": "+15551234567"}` — records an SMS request (pending until a Twilio number is configured)
+- `POST /summary/{token}/sms {"phone": "+15551234567"}` — records an SMS request as pending (HTTP 202, `{"status": "pending", "reason": "sms_not_configured"}`); SMS delivery is not yet configured, so no text is sent
 - `GET /demo` — live text demo of the same agent in your browser; `POST /api/chat {"message": "..."}` drives the same state machine and returns `{reply, state, session_id, done, summary_token, summary_url}`
-- `GET /trigger` — "Call me" page; `POST /api/call` records a call request as pending until a Twilio number is configured (Twilio requires a compliance profile with government ID before a number can be purchased)
+- `GET /trigger` — "Call me" page; `POST /api/call` places a live test call from +1 (877) 588-7785 (Toll-free, live since 2026-12-10)
 - `GET/POST /twiml` — TwiML connecting a call to the Conversation Relay
 
 ### Twilio setup (optional — the browser demo works without it)
@@ -95,7 +95,7 @@ python3 -m pytest tests/ -q
 
 ## Cost
 
-Runs inside the Twilio Devpost $25 promo credit: a US number costs about $1/month, calls about $0.01–0.02/minute. The server runs on existing infrastructure. The LLM is used only for free-form understanding, so calls are minimal.
+Runs inside the Twilio Devpost $25 promo credit: the agent number +1 (877) 588-7785 (Toll-free) costs $2.15/month, calls about $0.01–0.02/minute. About $14.50 spent so far (estimated balance about $10.50). The server runs on existing infrastructure. The LLM is used only for free-form understanding, so calls are minimal.
 
 ## License
 
