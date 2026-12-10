@@ -8,9 +8,9 @@ Built for the **Twilio Voice AI** track on Devpost. One call: emergency screenin
 
 ## What it does
 
-1. **Emergency screening first.** Red flags — acute urinary retention, obstructed infected stone, testicular torsion, priapism over 4 hours, Fournier's gangrene — trigger an immediate 119 / emergency-room instruction and stop triage.
+1. **Emergency screening first.** Red flags — acute urinary retention, obstructed infected stone, testicular torsion, priapism over 4 hours, Fournier's gangrene — trigger an immediate 911 (English) / 119 (Korean) emergency instruction and stop triage.
 2. **Condition classification.** Non-emergency callers are classified into voiding dysfunction, urinary stone, urinary tract infection, or erectile dysfunction.
-3. **Validated scales, filled in by conversation.** IPSS (0–35), OABSS (0–15), and IIEF-5 (5–25), using the validated wording in English or Korean. Scoring is done by **deterministic code only** — the LLM never computes a score.
+3. **Validated scales, filled in by conversation.** IPSS (0–35), OABSS (0–15), and IIEF-5 (5–25), using the validated wording in English on the live call path (Korean text prompts are available in the browser demo; live-call Korean STT/TTS switching is not yet verified). Scoring is done by **deterministic code only** — the LLM never computes a score.
 4. **Stone treatment options.** For suspected stones, it explains natural passage, medical expulsive therapy, ESWL, URS, and PCNL with pros and cons (EAU-based).
 5. **A printable summary.** When the call ends, a one-page summary (classification, scale totals and sub-scores, severity, key answers, recommended path, unanswered items) is available at a per-session random token URL, printable for the clinic. An SMS link can be requested.
 
@@ -18,7 +18,7 @@ Built for the **Twilio Voice AI** track on Devpost. One call: emergency screenin
 
 - **Deterministic safety layer.** Emergency screening, branching, and all scale scoring live in `src/engine.py` — plain code with unit tests. The LLM only maps natural language to answers and drafts response sentences. It cannot relax a rule or change a score.
 - **One re-ask, then "unanswered".** Ambiguous answers are asked once more, then recorded as unanswered — never guessed.
-- **Bilingual.** English by default; "switch to Korean" / "한국어로 바꿔줘" (and back) at any time, without losing state or recorded answers.
+- **English live-call path.** The live phone path is English-only for now; Korean STT/TTS switching is not yet verified, so bilingual calling is not claimed. Korean text prompts exist in the browser demo.
 - **Data flow.** When the LLM is enabled, caller utterances are sent to the DeepSeek API for natural-language understanding only — the LLM never scores or decides emergencies. Rules-only mode works without any LLM and sends nothing out. Emergency screening, branching, and all scale scoring are deterministic code and never leave the server. Sessions are stored as local JSON; summary pages are token-gated and HTML-escaped.
 
 ## Architecture
