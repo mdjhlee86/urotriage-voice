@@ -44,7 +44,7 @@ Phone call (US number)
 | `src/summary_page.py` | Printable HTML summary renderer |
 | `src/trigger_page.py` | "Call me" page for live test calls from +1 (877) 588-7785 |
 | `src/twilio_config.py` | Twilio settings, read from environment only |
-| `tests/` | Unit, integration, and end-to-end tests (41 tests) |
+| `tests/` | Unit, integration, and end-to-end tests (148 tests) |
 
 ## Run it locally
 
@@ -85,9 +85,13 @@ Never commit the key. It is loaded from the environment file, never from the rep
 python3 -m pytest tests/ -q
 ```
 
-- 144 tests: engine (8), state machine (9), bilingual (9), summary web (2), trigger (4), chat demo (9), safety regression (62), QA caller (18), relay watchdog (9), QA re-ask (8), relay speech (6)
+- 148 tests: engine (8), state machine (9), bilingual (9), summary web (2), trigger (4), chat demo (9), safety regression (62), QA caller (22), relay watchdog (9), QA re-ask (8), relay speech (6)
 - End-to-end: `tests/e2e_test.py` drives 10 live WebSocket scenarios (3 emergency, 2 IPSS, 1 OABSS, 1 IIEF-5, 2 stone, 1 infection) against a running server and asserts state transitions, scores, and summary content.
 - Latency: 238 measured turns, mean 0.18 s, max 1.25 s, p95 1.01 s (`tests/e2e_latency.json`).
+
+## Known limitations
+
+**Barge-in (interruption) can be intermittently slow.** When a caller interrupts the agent mid-sentence, Twilio usually stops the spoken reply in under a second, but occasionally the reply keeps playing for several seconds before the agent answers. In re-runs of the four previously slow scenarios, two stopped fast (~0.9 s) and two stopped slowly (~4.6 s and ~9.9 s). The conversation still completes normally in all cases, and all 10 scenarios in the final QA batch passed. We tried a server-side mitigation (`preemptible: true` on TTS tokens); it made no difference and was reverted. Per Twilio's documentation, stopping TTS on interrupt is Twilio's responsibility and there is no server message to force it. Note: some earlier slow readings were measurement artifacts — inbound media frames arrived ~2.3 s late in bursts (real stop 0.68 s in that case) — and the QA metric has been corrected to a media-time basis.
 
 ## Cost
 
