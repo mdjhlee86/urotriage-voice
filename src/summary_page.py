@@ -14,7 +14,7 @@ LABELS = {
         "call_time": "Call Time",
         "session_id": "Session ID",
         "classification": "Classification",
-        "emergency_banner": "Call 119 / go to the emergency room immediately",
+        "emergency_banner": "Call 911 / go to the emergency room immediately",
         "scales": "Scales",
         "key_history": "Key History",
         "main_symptom": "Main Symptom",
