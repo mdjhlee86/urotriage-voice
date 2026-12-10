@@ -244,7 +244,12 @@ def render_summary_html(data: dict) -> str:
         "emergency" if data.get("emergency") else category_key,
         RECOMMENDATIONS[lang]["other"])
     unanswered_html = html.escape(", ".join(unanswered)) or t["none"]
-    disclaimer = html.escape(str(summary.get("disclaimer") or t["footer"]))
+    # engine.build_summary stores the disclaimer in Korean only; the
+    # English page must not render Korean text (audit 2026-12-10: the
+    # stored Korean disclaimer leaked into the English summary page).
+    disclaimer = (t["footer"] if lang == "en"
+                  else html.escape(str(summary.get("disclaimer")
+                                       or t["footer"])))
 
     return f"""<!DOCTYPE html>
 <html lang="{lang}">
