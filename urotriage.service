@@ -1,0 +1,14 @@
+
+[Unit]
+Description=UroTriage Voice Relay
+After=network-online.target
+
+[Service]
+ExecStart=/home/ubuntu/urotriage-server/run.sh
+WorkingDirectory=/home/ubuntu/urotriage-server/src
+Restart=on-failure
+RestartSec=5
+EnvironmentFile=-%h/.config/urotriage/env
+
+[Install]
+WantedBy=default.target
