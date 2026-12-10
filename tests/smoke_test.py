@@ -1,8 +1,10 @@
 """Live smoke test for the UroTriage relay server (port 8766).
 
-Scenario A: emergency (anuria) — setup, consent, risks no/no, Q1 yes.
-Scenario B: full IPSS in English — consent, risks no/no, 8x no, voiding
-  symptom, 7 answers + QoL, then confirm summary.
+Scenario A: emergency (anuria) — setup, consent, risks no/no,
+  classify "cannot urinate" (deterioration re-entry), Q1 yes.
+Scenario B: full IPSS in English — consent, risks no/no, voiding
+  symptom, 2x targeted red-flag "no", 7 answers + QoL, then
+  confirm summary.
 Scenario C: full IPSS in Korean — "switch to Korean" first, then the
   Korean flow. Prints every exchanged token and asserts the key
   expectations. Run while the server is up.
@@ -42,14 +44,15 @@ async def run_scenario(name, turns):
 
 async def main():
     a = await run_scenario("emergency-anuria",
-                           ["yes", "no", "no", "yes, I cannot urinate at all"])
-    assert "119" in a[-1], a[-1]
+                           ["yes", "no", "no", "yes, I cannot urinate at all",
+                            "yes, I cannot urinate at all"])
+    assert "911" in a[-1], a[-1]
 
     b = await run_scenario("ipss-full", [
         "yes",
         "no", "no",  # risk factors, fever
-        *["no"] * 8,
         "weak stream and waking up at night",
+        "no", "no",  # targeted red flags: anuria, uncontrolled pain
         "3", "2", "1", "4", "3", "2", "2", "4",
     ])
     summary = b[-1]
@@ -62,8 +65,8 @@ async def main():
         "switch to Korean",
         "네",
         "아니오", "아니오",  # risk factors, fever
-        *["아니오"] * 8,
         "소변 줄기가 약하고 밤에 자주 깨요",
+        "아니오", "아니오",  # targeted red flags: anuria, uncontrolled pain
         "3", "2", "1", "4", "3", "2", "2", "4",
     ])
     summary_ko = c[-1]
@@ -72,13 +75,17 @@ async def main():
     assert "배뇨 하위점수 9점" in summary_ko, summary_ko
     assert "저장 하위점수 8점" in summary_ko, summary_ko
 
-    # Confirm the summary, expect end-of-conversation (empty, last=true)
+    # Confirm the summary: the server sends NO text token for an empty
+    # reply any more (the old empty token showed up as a phantom AI
+    # turn "" on the real call), then closes the WebSocket ~2s after
+    # the session reaches END, which ends the call cleanly.
     print("=== ipss-confirm ===")
     async with websockets.connect(URL) as ws:
         await ws.send(json.dumps({"type": "setup", "callSid": "smoke-confirm"}))
         await ws.recv()
-        for text in ["yes", "no", "no", *["no"] * 8,
+        for text in ["yes", "no", "no",
                      "weak stream and waking up at night",
+                     "no", "no",
                      "3", "2", "1", "4", "3", "2", "2", "4"]:
             await ws.send(json.dumps({"type": "prompt", "voicePrompt": text}))
             while True:
@@ -86,10 +93,17 @@ async def main():
                 if msg.get("last"):
                     break
         await ws.send(json.dumps({"type": "prompt", "voicePrompt": "yes, that's right"}))
-        msg = json.loads(await ws.recv())
-        print("confirm ->", msg)
-        assert msg["token"] == "" and msg["last"] is True
-        await ws.send(json.dumps({"type": "disconnect"}))
+        closed = False
+        try:
+            msg = await asyncio.wait_for(ws.recv(), timeout=5)
+            raise AssertionError(f"expected no message after confirm, got {msg}")
+        except asyncio.TimeoutError:
+            pass
+        except websockets.exceptions.ConnectionClosed:
+            closed = True
+        if not closed:
+            await asyncio.wait_for(ws.wait_closed(), timeout=15)
+        print("confirm -> no empty token; server closed the call")
     print("SMOKE OK")
 
 
