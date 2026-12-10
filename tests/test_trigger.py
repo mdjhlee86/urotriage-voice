@@ -32,7 +32,7 @@ def test_api_call_pending_request():
     assert response.status_code == 202
     data = response.json()
     assert data["status"] == "pending"
-    assert data["reason"] == "number_not_purchased"
+    assert data["reason"] == "calls_disabled"
 
     assert os.path.exists(requests_file)
     with open(requests_file, "r") as f:
