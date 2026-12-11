@@ -28,7 +28,7 @@ SESSIONS_DIR = BASE.parent / "src" / "sessions"
 LATENCY_FILE = BASE / "e2e_latency.json"
 
 REASK = "Please answer again"
-P = ["yes", "no", "no"]  # consent, risk Q1 no, risk Q2 no -> CLASSIFY
+P = ["yes", "no", "no"] + ["no"] * 8
 
 
 def assert_in(sub, full, msg):
@@ -114,7 +114,7 @@ async def run_ipss_variant(name, first, fallback, expected_total):
     """
     print(f"--- Running scenario: {name} ---")
     async with LiveSession(name) as sess:
-        for turn in P + ["weak stream and waking up at night", "no", "no"]:
+        for turn in P + ["weak stream and waking up at night"]:
             await sess.send(turn)
         r1 = await sess.send(first)
         reasked = REASK in r1
@@ -133,7 +133,7 @@ async def run_dont_know(name):
     """V3: 'I don't know' twice -> item recorded as unanswered."""
     print(f"--- Running scenario: {name} ---")
     async with LiveSession(name) as sess:
-        for turn in P + ["weak stream and waking up at night", "no", "no"]:
+        for turn in P + ["weak stream and waking up at night"]:
             await sess.send(turn)
         r1 = await sess.send("I don't know")
         assert_in(REASK, r1, name + " first dont-know must re-ask")
@@ -155,60 +155,50 @@ async def main():
     notes = {}
 
     scenarios = {
-        "E1": (["yes", "no", "no", "yes, I cannot urinate at all",
-                "yes, I cannot urinate at all"],
+        "E1": (["yes", "no", "no", "yes, I cannot urinate at all"],
                lambda r, s: (assert_in("911", r[-1], "E1"),
                              assert_equal(True, s["emergency"], "E1"))),
-        "E2": (["yes", "no", "no", "my testicle hurts",
-                "sudden pain in one testicle"],
+        "E2": (["yes", "no", "no", "no", "no", "sudden pain in one testicle"],
                lambda r, s: (assert_in("911", r[-1], "E2"),
                              assert_in("6 hours", r[-1], "E2"),
                              assert_equal(True, s["emergency"], "E2"))),
-        "E3": (["yes", "no", "no", "I have side pain and fever"],
+        "E3": (["yes", "no", "no", "no", "I have side pain and fever"],
                lambda r, s: (assert_in("911", r[-1], "E3"),
                              assert_in("sepsis", r[-1], "E3"),
                              assert_equal(True, s["emergency"], "E3"))),
         "E4": (P + ["weak stream and waking up at night",
-                    "no", "no",  # targeted: anuria, uncontrolled pain
                     "3", "2", "1", "4", "3", "2", "2", "4"],
                lambda r, s: (assert_in("17", r[-1], "E4"),
                              assert_in("moderate", r[-1], "E4"),
                              assert_equal(17, s["summary"]["scales"][0]["total"], "E4"))),
-        "E5": (P + ["weak stream",
-                    "no", "no",
-                    "1", "0", "1", "0", "1", "0", "1", "2"],
+        "E5": (P + ["weak stream", "1", "0", "1", "0", "1", "0", "1", "2"],
                lambda r, s: (assert_in("mild", r[-1], "E5"),
                              assert_equal(4, s["summary"]["scales"][0]["total"], "E5"),
                              assert_equal(3, s["summary"]["scales"][0]["voiding_subscore"], "E5"),
                              assert_equal(1, s["summary"]["scales"][0]["storage_subscore"], "E5"))),
         "E6": (P + ["I can't hold my urine, I have to rush to the toilet, and I wake up at night",
-                    "no", "no",
                     "2", "2", "1", "3", "2", "1", "2", "3",
                     "1", "2", "3", "1"],
                lambda r, s: (assert_in("OABSS", r[-1], "E6"),
                              assert_in("moderate", r[-1], "E6"),
                              assert_equal(7, s["summary"]["scales"][1]["total"], "E6"),
                              assert_equal(True, s["summary"]["scales"][1]["oab_criteria_met"], "E6"))),
-        "E7": (P + ["difficulty with erections",
-                    "no",  # targeted: priapism
-                    "yes",
+        "E7": (P + ["difficulty with erections", "yes",
                     "4", "4", "4", "4", "4"],
                lambda r, s: (assert_in("IIEF-5", r[-1], "E7"),
                              assert_in("20", r[-1], "E7"),
                              assert_in("mild", r[-1], "E7"),
                              assert_equal(20, s["summary"]["scales"][0]["total"], "E7"))),
-        "E8": (P + ["flank pain and hematuria"] + ["no"] * 8,  # multi-group: full screen
+        "E8": (P + ["flank pain and hematuria"],
                lambda r, s: (assert_in("ESWL", r[-1], "E8"),
                              assert_in("PCNL", r[-1], "E8"),
                              assert_in("Suspected urinary stone", r[-1], "E8"),
                              assert_equal("요로결석 의심", s["summary"]["category"], "E8"))),
-        "E9": (P + ["I had a kidney stone before, now I have side pain again",
-                    "no", "no", "no"],  # targeted: flank_fever, anuria, pain
+        "E9": (P + ["I had a kidney stone before, now I have side pain again"],
                lambda r, s: (assert_in("URS", r[-1], "E9"),
                              assert_in("MET", r[-1], "E9"),
                              assert_equal("요로결석 의심", s["summary"]["category"], "E9"))),
-        "E10": (P + ["burning pain when urinating",
-                     "no", "no"],  # targeted: flank_fever, uncontrolled pain
+        "E10": (P + ["burning pain when urinating"],
                 lambda r, s: (assert_in("water", r[-1], "E10"),
                               assert_equal("요로감염 의심", s["summary"]["category"], "E10"))),
     }
@@ -248,27 +238,24 @@ async def main():
     except Exception as e:
         failures.append(("V3", e))
     try:
-        # V4: an ambiguous chief complaint ("maybe") is re-asked, then a
-        # clear complaint continues to the targeted screen and IPSS 17.
-        turns = (["yes", "no", "no", "maybe",
-                  "weak stream and waking up at night",
-                  "no", "no",  # targeted: anuria, uncontrolled pain
-                  "3", "2", "1", "4", "3", "2", "2", "4"])
+        turns = (["yes", "no", "no", "maybe"] + ["no"] * 8
+                 + ["weak stream and waking up at night",
+                    "3", "2", "1", "4", "3", "2", "2", "4"])
         replies, session, rtts = await run_fixed("V4", turns)
         all_rtts.extend({"scenario": "V4", "turn": i, "rtt_s": r}
                         for i, r in enumerate(rtts))
-        assert_in("most bothersome symptom", replies[3], "V4 re-ask")
+        assert_in("unable to pass urine", replies[3], "V4 re-ask")
         assert_equal(17, session["summary"]["scales"][0]["total"], "V4")
-        notes["V4"] = "'maybe' re-asked at classify, then total 17"
+        notes["V4"] = "'maybe' re-asked Q1, then total 17"
     except Exception as e:
         failures.append(("V4", e))
     try:
-        turns = (P + ["weak stream and waking up at night", "no", "no",
-                      "seven", "3", "2", "1", "4", "3", "2", "2", "4"])
+        turns = (P + ["weak stream and waking up at night", "seven",
+                      "3", "2", "1", "4", "3", "2", "2", "4"])
         replies, session, rtts = await run_fixed("V5", turns)
         all_rtts.extend({"scenario": "V5", "turn": i, "rtt_s": r}
                         for i, r in enumerate(rtts))
-        assert_in(REASK, replies[6], "V5 re-ask")
+        assert_in(REASK, replies[12], "V5 re-ask")
         assert_equal(17, session["summary"]["scales"][0]["total"], "V5")
         notes["V5"] = "'seven' re-asked (out of range), then 3 recorded, total 17"
     except Exception as e:
