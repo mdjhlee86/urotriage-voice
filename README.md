@@ -66,6 +66,8 @@ The phone agent's decision logic is mirrored in a Neo4j Relate graph, and the gr
 **Try it with no keys and no phone** — this is the judges' execution path:
 
 ```bash
+git clone https://github.com/mdjhlee86/urotriage-voice
+cd urotriage-voice
 pip install relate-db==1.6.0
 python3 scripts/triage_cli.py --symptoms nocturia,urgency
 python3 scripts/triage_cli.py --symptoms flank_pain,fever
@@ -90,7 +92,7 @@ RETURN sym.name, rf.name, a.name
 
 **Stores.** The committed `urotriage.rl` holds the ontology and the 3 synthetic demo sessions only (73 nodes, 124 relationships). Live sessions are recorded in a separate gitignored copy (`urotriage-runtime.rl`), created from the committed file on first use — never in the committed file. No phone numbers are stored anywhere.
 
-**Why single-file mode.** We chose the single `.rl` file over a directory store or `:memory:` because a judge should reproduce the demo with zero setup: `pip install relate-db==1.6.0` and the keyless CLI runs — no server to start, no credentials, no network. It also keeps the clinical ontology and the code that reads it in one Git history, so any commit reproduces the exact graph the tests ran against. And everything stays in-process with no external database server, so no caller-adjacent data ever leaves the machine and every traversal is a local call.
+**Why single-file mode.** We chose the single `.rl` file over a directory store or `:memory:` because a judge should reproduce the demo with zero setup: `pip install relate-db==1.6.0` and the keyless CLI runs — no server to start, no credentials, no network. It also keeps the clinical ontology and the code that reads it in one Git history, so any commit reproduces the exact graph the tests ran against. Graph queries run in-process; no external database server is used.
 
 **Parity.** `tests/test_relate_parity.py` (89 tests) compares every graph answer against the deterministic code: classification for all 15 single symptoms plus combinations, red-flag firing (including the flank-pain-alone negative case), scale selection, and the verbatim scale-item texts. The code is the comparison baseline only — the execution path reads the graph.
 
