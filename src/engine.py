@@ -72,26 +72,13 @@ VOIDING = {"weak_stream", "residual", "nocturia", "frequency", "urgency",
 
 
 def urgent_flag(symptoms: set, has_fever: bool = False) -> str | None:
-    """Combinations that must stop triage, using fever from any turn.
-
-    Returns "flank_fever" / "febrile_uti" for immediate-911 cases.
-    Returns "febrile_uti_tiered" when fever accompanies urinary
-    symptoms but no escalation sign (shaking chills / dizziness) is
-    present yet: the caller then gets one clarifying question about
-    chills/dizziness before any 911 guidance is given (tiered
-    febrile-UTI rule, 2026-12-10: same-day clinic visit is the
-    primary guidance; 911 only with chills, dizziness, or another
-    red flag). Flank pain + fever stays immediate 911 (obstructed
-    infected stone / sepsis risk).
-    """
+    """Combinations that must stop triage, using fever from any turn."""
     if not (has_fever or "fever" in symptoms):
         return None
     if "flank_pain" in symptoms:
         return "flank_fever"
     if symptoms & (VOIDING | {"dysuria", "hematuria"}):
-        if symptoms & {"chills", "dizziness"}:
-            return "febrile_uti"
-        return "febrile_uti_tiered"
+        return "febrile_uti"
     return None
 
 
