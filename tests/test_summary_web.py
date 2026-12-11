@@ -27,9 +27,9 @@ def _drive_ipss(session):
     session.handle(yes)   # consent
     session.handle(no)    # risk Q1
     session.handle(no)    # risk Q2 (fever)
-    session.handle(symptom)  # chief complaint -> voiding -> targeted screen
-    session.handle(no)    # targeted red flag: anuria
-    session.handle(no)    # targeted red flag: uncontrolled pain
+    for _ in range(8):
+        session.handle(no)  # red flags
+    session.handle(symptom)
     for answer in ["3", "2", "1", "4", "3", "2", "2"]:
         session.handle(answer)
     session.handle("4")  # QoL
@@ -102,8 +102,7 @@ def test_summary_emergency_banner(client):
     session.handle("yes")
     session.handle("no")  # risk Q1
     session.handle("no")  # risk Q2
-    session.handle("yes, I cannot urinate at all")  # chief complaint -> re-entry
-    session.handle("yes, I cannot urinate at all")  # red-flag Q1: anuria
+    session.handle("yes, I cannot urinate at all")  # anuria
     assert session.emergency is True
     token = save_session_summary("test-emergency-1", session)
     content = http.get(f"/summary/{token}").text
