@@ -73,6 +73,9 @@ python3 scripts/triage_cli.py --symptoms flank_pain        # flank pain alone: n
 python3 scripts/triage_cli.py --demo                        # the 3 synthetic sessions + 3-hop "why" queries
 ```
 
+(On systems with externally managed Python — PEP 668 — install inside a
+virtual environment first: `python3 -m venv .venv && .venv/bin/pip install relate-db==1.6.0`.)
+
 The CLI opens the committed store read-only and prints the graph walk: symptom input → red-flag candidates and their `REQUIRES` evaluation → classification → scales and items → rationale. It makes no network calls and asks for no phone number.
 
 **3-hop "why" queries** (demo session `demo-002`, flank pain + fever):
@@ -140,7 +143,7 @@ Never commit the key. It is loaded from the environment file, never from the rep
 python3 -m pytest tests/ -q
 ```
 
-- 255 tests: engine (8), state machine (9), bilingual (9), summary web (2), trigger (4), chat demo (9), safety regression (62), QA caller (22), relay watchdog (9), QA re-ask (8), relay speech (6), Relate parity (89), Relate store (11), keyless CLI (7)
+- 219 tests in this repo: engine (8), state machine (9), bilingual (9), summary web (2), trigger (4), chat demo (9), safety regression (62), relay watchdog (9), Relate parity (89), Relate store (11), keyless CLI (7). The QA-caller tests (36 more: caller 22, re-ask 8, relay speech 6) live in the private repo; with them the suite is 255.
 - Relate parity: the graph agrees with the deterministic code on classification, red-flag firing, scale selection, and verbatim scale-item texts; the graph is the execution path and the code is only the comparison baseline.
 - End-to-end: `tests/e2e_test.py` drives 10 live WebSocket scenarios (3 emergency, 2 IPSS, 1 OABSS, 1 IIEF-5, 2 stone, 1 infection) against a running server and asserts state transitions, scores, and summary content.
 - Latency: 238 measured turns, mean 0.18 s, max 1.25 s, p95 1.01 s (`tests/e2e_latency.json`).
