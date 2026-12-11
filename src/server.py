@@ -55,6 +55,7 @@ def save_session_summary(session_id: str, session: TriageSession) -> str:
     session_data = {
         "sessionId": session_id,
         "summary": session.summary,
+        "route_explanation": getattr(session, "route_explanation", None),
         "transcript": session.transcript,
         "emergency": session.emergency,
         "summary_token": token,
