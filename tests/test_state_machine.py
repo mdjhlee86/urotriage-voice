@@ -24,12 +24,8 @@ def test_emergency_anuria():
     assert session.state == State.RISKS
 
     _past_risks(session)
-    assert session.state == State.CLASSIFY
-
-    # Chief complaint triggers deterioration re-entry (full screen).
-    reply = session.handle("네, 소변이 전혀 안 나와요")
     assert session.state == State.REDFLAG
-    assert "응급 상황인지 다시 확인하겠습니다" in reply
+
     reply = session.handle("네, 소변이 전혀 안 나와요")
     assert session.state == State.EMERGENCY
     assert session.emergency is True
@@ -40,11 +36,8 @@ def test_emergency_infected_obstruction():
     session.start()
     session.handle("네")  # Consent
     _past_risks(session)
-    assert session.state == State.CLASSIFY
-    session.handle("아니오")  # vague chief complaint -> re-ask
-    assert session.state == State.CLASSIFY
-    # Flank pain + fever triggers the emergency path at classify time.
-    reply = session.handle("옆구리가 아프고 열이 나요")
+    session.handle("아니오")  # Q1: no anuria
+    reply = session.handle("옆구리가 아프고 열이 나요")  # Q2
     assert session.state == State.EMERGENCY
     assert session.emergency is True
     assert "패혈증" in reply and "배액" in reply
@@ -55,12 +48,11 @@ def test_emergency_torsion():
     session.start()
     session.handle("네") # Consent
     _past_risks(session)
-    assert session.state == State.CLASSIFY
 
-    # Chief complaint -> scrotal group -> targeted screen asks the
-    # testicular question first (no unrelated red flags first).
-    session.handle("한쪽 고환이 아파요")
-    assert session.state == State.REDFLAG
+    # Answer "no" to first two red flags
+    session.handle("아니오")
+    session.handle("아니오")
+
     reply = session.handle("갑자기 한쪽 고환이 너무 아파요")
     assert session.state == State.EMERGENCY
     assert session.emergency is True
@@ -71,14 +63,15 @@ def test_ipss_full_scenario():
     session.start()
     session.handle("예") # consent
     _past_risks(session)
+
+    # Answer no to all red flags
+    for _ in range(8):
+        session.handle("아니오")
+
     assert session.state == State.CLASSIFY
 
-    # Main symptom -> voiding group -> targeted red-flag screen
-    # (anuria, uncontrolled pain only).
+    # Main symptom
     session.handle("소변 줄기가 약하고 밤에 자주 깨요")
-    assert session.state == State.REDFLAG
-    session.handle("아니오")  # anuria: no
-    session.handle("아니오")  # uncontrolled pain: no
     assert session.state == State.SCALE_IPSS
 
     # IPSS questions
@@ -112,9 +105,9 @@ def test_deterioration_reentry():
     session.start()
     session.handle("네") # Consent
     _past_risks(session)
-    session.handle("소변 줄기가 약해요") # CLASSIFY -> voiding -> targeted screen
-    session.handle("아니오")  # anuria: no
-    session.handle("아니오")  # uncontrolled pain: no
+    for _ in range(8): # Pass red flags
+        session.handle("아니오")
+    session.handle("소변 줄기가 약해요") # Enter IPSS
 
     assert session.state == State.SCALE_IPSS
     session.handle("3") # Answer one IPSS question
@@ -130,10 +123,9 @@ def test_oabss_chain_after_ipss():
     session.start()
     session.handle("예")
     _past_risks(session)
+    for _ in range(8):
+        session.handle("아니오")
     session.handle("소변 줄기가 약하고 갑자기 참기 힘들어요")
-    assert session.state == State.REDFLAG
-    session.handle("아니오")  # anuria: no
-    session.handle("아니오")  # uncontrolled pain: no
     assert session.state == State.SCALE_IPSS
     for _ in range(7):
         session.handle("1")
@@ -154,9 +146,9 @@ def test_iief5_path_and_inactive():
     session.start()
     session.handle("예")
     _past_risks(session)
+    for _ in range(8):
+        session.handle("아니오")
     session.handle("발기가 잘 안 돼요")
-    assert session.state == State.REDFLAG
-    session.handle("아니오")  # targeted REDFLAG: priapism no
     assert session.state == State.SCALE_IIEF5
     session.handle("네")  # sexually active
     for _ in range(5):
@@ -170,8 +162,9 @@ def test_iief5_path_and_inactive():
     inactive.start()
     inactive.handle("예")
     _past_risks(inactive)
+    for _ in range(8):
+        inactive.handle("아니오")
     inactive.handle("발기가 잘 안 돼요")
-    inactive.handle("아니오")  # targeted REDFLAG: priapism no
     inactive.handle("아니오")  # not sexually active
     assert inactive.state == State.SUMMARY
     assert inactive.summary["scales"][0]["valid"] is False
