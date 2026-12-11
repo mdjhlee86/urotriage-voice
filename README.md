@@ -44,7 +44,60 @@ Phone call (US number)
 | `src/summary_page.py` | Printable HTML summary renderer |
 | `src/trigger_page.py` | "Call me" page for live test calls from +1 (877) 588-7785 |
 | `src/twilio_config.py` | Twilio settings, read from environment only |
-| `tests/` | Unit, integration, and end-to-end tests (148 tests) |
+| `src/relate_store.py` | Relate graph store: single-owner connection, worker thread, runtime/public split |
+| `src/relate_seed.py` | Graph seed data: symptoms, red flags, groups, scales, verbatim items, synthetic sessions |
+| `scripts/triage_cli.py` | Keyless CLI — run a triage with no keys and no phone (see below) |
+| `scripts/seed_relate.py` | Rebuild the committed store from the seed data |
+| `urotriage.rl` | Committed Relate store: ontology + 3 synthetic demo sessions only (73 nodes, 124 relationships) |
+| `tests/` | Unit, integration, and end-to-end tests (255 tests) |
+
+## How it uses Relate (Neo4j Relate hackathon)
+
+The phone agent's decision logic is mirrored in a Neo4j Relate graph, and the graph is the single source of truth for non-emergency routing. Emergency screening itself stays in deterministic code (`engine.py`) as a fail-safe — the graph never decides an emergency on its own.
+
+**Graph model** (`src/relate_seed.py`, store `urotriage.rl`):
+
+- `Symptom -HAS_REDFLAG-> RedFlag` — candidate links (which flags a symptom is relevant to).
+- `RedFlag -REQUIRES-> Symptom` — compound conditions: a flag fires only when **all** its required symptoms are present. Flank pain alone does **not** trigger an obstructed infected stone; fever must also be present. This is the reason the graph exists — a lookup table cannot express it.
+- `Symptom -INDICATES-> DiseaseGroup` (with a priority), `DiseaseGroup -MEASURED_BY-> Scale`, `Scale -HAS_ITEM-> ScaleItem` — routing and the verbatim IPSS / OABSS / IIEF-5 questions in English and Korean.
+- `RedFlag -ESCALATES_TO-> Action` — `call_911` / `same_day_visit` / `scale_summary`.
+- `Session -GAVE-> Answer -TO-> ScaleItem` — answers are per-session (the item nodes are shared, so the answer node sits between the session and the item), plus `Session -TRIGGERED-> RedFlag` and `Session -RESULTED_IN-> Action`.
+
+**Try it with no keys and no phone** — this is the judges' execution path:
+
+```bash
+pip install relate-db==1.6.0
+python3 scripts/triage_cli.py --symptoms nocturia,urgency
+python3 scripts/triage_cli.py --symptoms flank_pain,fever
+python3 scripts/triage_cli.py --symptoms flank_pain        # flank pain alone: no flag fires
+python3 scripts/triage_cli.py --demo                        # the 3 synthetic sessions + 3-hop "why" queries
+```
+
+The CLI opens the committed store read-only and prints the graph walk: symptom input → red-flag candidates and their `REQUIRES` evaluation → classification → scales and items → rationale. It makes no network calls and asks for no phone number.
+
+**3-hop "why" queries** (demo session `demo-002`, flank pain + fever):
+
+```cypher
+MATCH (s:Session {id: 'demo-002'})-[:HAS_SYMPTOM]->(sym:Symptom)
+      -[:HAS_REDFLAG]->(rf:RedFlag)-[:ESCALATES_TO]->(a:Action)
+WHERE (s)-[:TRIGGERED]->(rf)
+RETURN sym.name, rf.name, a.name
+-- flank_pain -> flank_fever -> call_911 ; fever -> flank_fever -> call_911
+```
+
+**Stores.** The committed `urotriage.rl` holds the ontology and the 3 synthetic demo sessions only (73 nodes, 124 relationships). Live sessions are recorded in a separate gitignored copy (`urotriage-runtime.rl`), created from the committed file on first use — never in the committed file. No phone numbers are stored anywhere.
+
+**Parity.** `tests/test_relate_parity.py` (89 tests) compares every graph answer against the deterministic code: classification for all 15 single symptoms plus combinations, red-flag firing (including the flank-pain-alone negative case), scale selection, and the verbatim scale-item texts. The code is the comparison baseline only — the execution path reads the graph.
+
+## What existed before / what was built for this hackathon
+
+**Existed before (Twilio Voice AI Hackathon, submitted 2026-12-11):** the voice agent — Conversation Relay server, deterministic state machine and engine, DeepSeek NLU, summary pages, QA caller, demo video. Its code is reused here and disclosed as such; only work done during the Relate contest period is judged.
+
+**Built for this hackathon:** the Relate graph expansion — `src/relate_store.py`, `src/relate_seed.py`, `scripts/triage_cli.py`, `scripts/seed_relate.py`, the committed `urotriage.rl` store, the state-machine wiring (graph routing with engine fallback, session recording to the runtime copy), the parity tests, and this README section.
+
+## AI use disclosure
+
+AI coding tools were used to write and review code for this project (including this Relate expansion). The LLM used at runtime is **DeepSeek** (`deepseek-chat`, via `https://api.deepseek.com`; fallback LiteLLM `deepseek-v4.1-flash`) for natural-language understanding only — it never scores scales or decides emergencies. Judges supply their own key: set `DEEPSEEK_API_KEY` in the environment file at `~/.config/urotriage/env` (see "Run it locally" below). No real key is committed. The keyless CLI and the rules-only mode work without any key.
 
 ## Run it locally
 
@@ -85,7 +138,8 @@ Never commit the key. It is loaded from the environment file, never from the rep
 python3 -m pytest tests/ -q
 ```
 
-- 148 tests: engine (8), state machine (9), bilingual (9), summary web (2), trigger (4), chat demo (9), safety regression (62), QA caller (22), relay watchdog (9), QA re-ask (8), relay speech (6)
+- 255 tests: engine (8), state machine (9), bilingual (9), summary web (2), trigger (4), chat demo (9), safety regression (62), QA caller (22), relay watchdog (9), QA re-ask (8), relay speech (6), Relate parity (89), Relate store (11), keyless CLI (7)
+- Relate parity: the graph agrees with the deterministic code on classification, red-flag firing, scale selection, and verbatim scale-item texts; the graph is the execution path and the code is only the comparison baseline.
 - End-to-end: `tests/e2e_test.py` drives 10 live WebSocket scenarios (3 emergency, 2 IPSS, 1 OABSS, 1 IIEF-5, 2 stone, 1 infection) against a running server and asserts state transitions, scores, and summary content.
 - Latency: 238 measured turns, mean 0.18 s, max 1.25 s, p95 1.01 s (`tests/e2e_latency.json`).
 
