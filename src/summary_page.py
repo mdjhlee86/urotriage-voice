@@ -34,6 +34,7 @@ LABELS = {
         "voiding_storage": "Voiding / storage subscores",
         "total": "Total",
         "iief5_inactive": "There has been no sexual activity, so a score cannot be calculated.",
+        "route_explanation": "How this route was chosen",
     },
     "ko": {
         "title": "UroTriage Voice — 진료 요약지",
@@ -60,6 +61,7 @@ LABELS = {
         "voiding_storage": "배뇨 / 저장 하위점수",
         "total": "총점",
         "iief5_inactive": "성생활이 없어 점수를 산출할 수 없습니다.",
+        "route_explanation": "이 경로가 선택된 과정",
     },
 }
 
@@ -251,6 +253,16 @@ def render_summary_html(data: dict) -> str:
                   else html.escape(str(summary.get("disclaimer")
                                        or t["footer"])))
 
+    route_explanation = data.get("route_explanation")
+    route_explanation_html = ""
+    if route_explanation and isinstance(route_explanation, list):
+        route_explanation_html = (
+            '<div class="section">'
+            f"<h3>{t['route_explanation']}</h3>"
+            "<p>" + "<br>".join(html.escape(line)
+                             for line in route_explanation) + "</p>"
+            "</div>")
+
     return f"""<!DOCTYPE html>
 <html lang="{lang}">
 <head>
@@ -286,6 +298,7 @@ def render_summary_html(data: dict) -> str:
 <h3>{t["next_step"]}</h3>
 <p>{html.escape(recommendation)}</p>
 </div>
+{route_explanation_html}
 <div class="section">
 <h3>{t["unanswered_items"]}</h3>
 <p>{unanswered_html}</p>
