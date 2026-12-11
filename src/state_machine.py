@@ -23,6 +23,7 @@ far, so the first user answer is never swallowed.
 """
 import re
 import sys
+import uuid
 
 try:
     from engine import (
@@ -41,6 +42,13 @@ except ImportError:  # `python3 src/state_machine.py` from the repo root
         build_summary, CATEGORIES,
     )
     import llm
+
+# Relate graph (plan v3). Guarded: if relate is unavailable
+# the state machine keeps working on the deterministic code.
+try:
+    from relate_store import get_runtime_store
+except ImportError:
+    get_runtime_store = None
 
 from enum import Enum, auto
 
@@ -281,6 +289,7 @@ STRINGS = {
         "emergency_suffix": " If you need help, please let me know.",
         "deterioration_reentry": "Your symptoms seem to have suddenly worsened. I will check again whether this is an emergency. ",
         "summary_intro": "Let me summarize. Your category is {category}. ",
+        "route_explanation_intro": "How this route was chosen:",
         "summary_categories": {
             "voiding": "Voiding dysfunction", "stone": "Suspected urinary stone",
             "infection": "Suspected urinary infection",
@@ -331,6 +340,7 @@ STRINGS = {
         "emergency_suffix": " 도움이 필요하시면 말씀해 주세요.",
         "deterioration_reentry": "증상이 갑자기 나빠지셨군요. 응급 상황인지 다시 확인하겠습니다. ",
         "summary_intro": "정리해 드릴게요. 분류는 {category}입니다. ",
+        "route_explanation_intro": "이 경로가 선택된 과정:",
         "summary_categories": CATEGORIES,
         "summary_ipss": "IPSS 총점 {total}점, {severity}, 배뇨 하위점수 {v}점, 저장 하위점수 {s}점입니다.",
         "summary_qol": "삶의 질 점수는 {qol}점입니다.",
@@ -831,14 +841,28 @@ class TriageSession:
 
     def _route_after_screening(self, symptoms: set) -> str:
         """Category -> scales or info + summary. Shared by the targeted
-        battery completion and the post-battery CLASSIFY handler."""
-        self.category = classify(symptoms)
-        recommended = recommended_scales(self.category, symptoms)
+        battery completion and the post-battery CLASSIFY handler.
+
+        The graph is the single source of truth for routing; the
+        deterministic code is the fallback if the graph is unavailable.
+        """
+        self._route_symptoms = set(symptoms)
+        try:
+            store = get_runtime_store()
+            self.category = store.classify_symptoms(symptoms)
+            self.scales = store.scales_for(self.category, symptoms)
+            self.route_explanation = store.explain_route(
+                symptoms, self.category, self.scales)
+        except Exception:
+            self.category = classify(symptoms)
+            self.scales = recommended_scales(self.category, symptoms)
+            self.route_explanation = []
         if self.category == "voiding":
-            self._needs_oabss = "OABSS" in recommended
+            self._needs_oabss = "OABSS" in self.scales
             self.state = State.SCALE_IPSS
             self.ipss_idx = 0
-            return self._s("ipss_qs")[0]
+            self.ipss_questions = self._scale_items("IPSS")
+            return self.ipss_questions[0][f'text_{self.lang}']
         if self.category == "erectile":
             self.state = State.SCALE_IIEF5
             self.iief5_idx = 0
@@ -877,16 +901,48 @@ class TriageSession:
         self._reasked = False
         return None, None  # recorded as unanswered
 
+    def _scale_items(self, scale: str) -> list:
+        """Scale items from the graph, falling back to the in-code
+        constants if the graph is unavailable."""
+        try:
+            store = get_runtime_store()
+            return store.scale_items(scale)
+        except Exception:
+            pass
+        return self._scale_items_fallback(scale)
+
+    def _scale_items_fallback(self, scale: str) -> list:
+        if scale == "IPSS":
+            return [{"idx": i, "name": IPSS_ITEMS[i], "name_en": "",
+                     "text_ko": IPSS_QUESTIONS[i],
+                     "text_en": STRINGS["en"]["ipss_qs"][i],
+                     "min": 0, "max": 5} for i in range(7)]
+        if scale == "OABSS":
+            return [{"idx": i, "name": "", "name_en": "",
+                     "text_ko": OABSS_QUESTIONS[i][0],
+                     "text_en": STRINGS["en"]["oabss_qs"][i],
+                     "min": 0, "max": OABSS_QUESTIONS[i][1]}
+                    for i in range(4)]
+        if scale == "IIEF-5":
+            return [{"idx": i, "name": "", "name_en": "",
+                     "text_ko": IIEF5_QUESTIONS[i],
+                     "text_en": STRINGS["en"]["iief5_qs"][i],
+                     "min": 1, "max": 5} for i in range(5)]
+        return []
+
     # ---------- SCALE_IPSS ----------
     def _handle_scale_ipss(self, text: str) -> str:
-        if self.ipss_idx < len(IPSS_ITEMS):
-            value, reask = self._record_number(text, 0, 5)
+        if not hasattr(self, "ipss_questions"):
+            self.ipss_questions = self._scale_items("IPSS")
+        if self.ipss_idx < len(self.ipss_questions):
+            q_data = self.ipss_questions[self.ipss_idx]
+            value, reask = self._record_number(text, q_data['min'], q_data['max'])
             if reask is not None:
-                return reask + " " + self._s("ipss_qs")[self.ipss_idx]
+                return reask + " " + q_data[f'text_{self.lang}']
             self.ipss_answers[self.ipss_idx] = value
             self.ipss_idx += 1
-            if self.ipss_idx < len(IPSS_ITEMS):
-                return self._s("ipss_qs")[self.ipss_idx]
+            if self.ipss_idx < len(self.ipss_questions):
+                return self.ipss_questions[self.ipss_idx][f'text_{self.lang}']
             return self._s("qol_q")
         # QoL answer pending (ipss_idx == 7)
         value, reask = self._record_number(text, 0, 6)
@@ -906,16 +962,19 @@ class TriageSession:
 
     # ---------- SCALE_OABSS ----------
     def _handle_scale_oabss(self, text: str) -> str:
-        if self.oabss_idx < len(OABSS_QUESTIONS):
-            _, hi = OABSS_QUESTIONS[self.oabss_idx]
+        if not hasattr(self, "oabss_questions"):
+            self.oabss_questions = self._scale_items("OABSS")
+        if self.oabss_idx < len(self.oabss_questions):
+            q_data = self.oabss_questions[self.oabss_idx]
             value, reask = self._record_number(
-                _oabss_text(self.oabss_idx, text), 0, hi)
+                _oabss_text(self.oabss_idx, text),
+                q_data['min'], q_data['max'])
             if reask is not None:
-                return reask + " " + self._s("oabss_qs")[self.oabss_idx]
+                return reask + " " + q_data[f'text_{self.lang}']
             self.oabss_answers[self.oabss_idx] = value
             self.oabss_idx += 1
-            if self.oabss_idx < len(OABSS_QUESTIONS):
-                return self._s("oabss_qs")[self.oabss_idx]
+            if self.oabss_idx < len(self.oabss_questions):
+                return self.oabss_questions[self.oabss_idx][f'text_{self.lang}']
             result = score_oabss(self.oabss_answers)
             self.scale_results.append(result)
         self.state = State.SUMMARY
@@ -936,14 +995,17 @@ class TriageSession:
                 self._build_summary()
                 return self._summary_text()
             return self._s("iief5_qs")[0]
-        if self.iief5_idx < len(IIEF5_QUESTIONS):
-            value, reask = self._record_number(text, 1, 5)
+        if not hasattr(self, "iief5_questions"):
+            self.iief5_questions = self._scale_items("IIEF-5")
+        if self.iief5_idx < len(self.iief5_questions):
+            q_data = self.iief5_questions[self.iief5_idx]
+            value, reask = self._record_number(text, q_data['min'], q_data['max'])
             if reask is not None:
-                return reask + " " + self._s("iief5_qs")[self.iief5_idx]
+                return reask + " " + q_data[f'text_{self.lang}']
             self.iief5_answers[self.iief5_idx] = value
             self.iief5_idx += 1
-            if self.iief5_idx < len(IIEF5_QUESTIONS):
-                return self._s("iief5_qs")[self.iief5_idx]
+            if self.iief5_idx < len(self.iief5_questions):
+                return self.iief5_questions[self.iief5_idx][f'text_{self.lang}']
             result = score_iief5(self.iief5_answers, sexually_active=True)
             self.scale_results.append(result)
         self.state = State.SUMMARY
@@ -983,6 +1045,30 @@ class TriageSession:
                    "risk_factors": sorted(self.risk_factors),
                    "fever": self.has_fever}
         self.summary = build_summary(self.category, self.scale_results, history)
+        self._record_session_to_graph()
+
+    def _record_session_to_graph(self):
+        """Record this session in the RUNTIME graph store (never the
+        committed public store). Best-effort: any failure is swallowed
+        so triage never breaks on graph I/O. No phone number is stored
+        — the id is a fresh UUID."""
+        try:
+            store = get_runtime_store()
+            scale_answers = []
+            for scale, attr in (("IPSS", "ipss_answers"),
+                                ("OABSS", "oabss_answers"),
+                                ("IIEF-5", "iief5_answers")):
+                answers = getattr(self, attr, None)
+                if answers and any(a is not None for a in answers):
+                    scale_answers.append((scale, list(answers)))
+            store.record_session(
+                session_id=uuid.uuid4().hex, lang=self.lang,
+                symptoms=getattr(self, "_route_symptoms", set()),
+                category=getattr(self, "category", None),
+                fired_flags=[], action="scale_summary",
+                scale_answers=scale_answers)
+        except Exception:
+            pass
 
     def _severity(self, severity_ko: str) -> str:
         if self.lang == "en":
@@ -1004,6 +1090,11 @@ class TriageSession:
         s = STRINGS[self.lang]
         category = s["summary_categories"][self.category]
         parts = [s["summary_intro"].format(category=category)]
+
+        if hasattr(self, 'route_explanation') and self.route_explanation:
+            parts.append(self._s("route_explanation_intro"))
+            parts.extend(self.route_explanation)
+
         for r in self.scale_results:
             if r.get("scale") == "IPSS":
                 parts.append(
